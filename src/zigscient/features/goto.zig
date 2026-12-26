@@ -84,7 +84,7 @@ fn gotoDefinitionLabel(
     const name_loc = offsets.identifierLocFromIndex(&handle.tree, pos_index) orelse return null;
     const name = offsets.locToSlice(handle.tree.source, name_loc);
     const decl = (try Asta.lookupLabel(handle, name, pos_index)) orelse return null;
-    return try gotoDefinitionSymbol(asta, offsets.locToRange(handle.tree.source, loc, offset_encoding), decl, kind, offset_encoding);
+    return try gotoDefinitionSymbol(asta, handle.line_index.locToRange(handle.tree.source, loc, offset_encoding), decl, kind, offset_encoding);
 }
 
 fn gotoDefinitionGlobal(
@@ -188,9 +188,9 @@ fn gotoDefinitionBuiltin(
         const ty = try asta.innermostContainer(handle, name_loc.start);
         const definition = ty.typeDefinitionToken() orelse return null;
         const token_loc = offsets.tokenToLoc(tree, definition.token);
-        const target_range = offsets.locToRange(tree.source, token_loc, offset_encoding);
+        const target_range = handle.line_index.locToRange(tree.source, token_loc, offset_encoding);
         return .{
-            .originSelectionRange = offsets.locToRange(tree.source, name_loc, offset_encoding),
+            .originSelectionRange = handle.line_index.locToRange(tree.source, name_loc, offset_encoding),
             .targetUri = handle.uri,
             .targetRange = target_range,
             .targetSelectionRange = target_range,
@@ -255,7 +255,7 @@ fn gotoDefinitionString(
         .end = .{ .line = 0, .character = 0 },
     };
     return .{
-        .originSelectionRange = offsets.locToRange(handle.tree.source, loc, offset_encoding),
+        .originSelectionRange = handle.line_index.locToRange(handle.tree.source, loc, offset_encoding),
         .targetUri = uri orelse return null,
         .targetRange = target_range,
         .targetSelectionRange = target_range,
@@ -274,7 +274,7 @@ pub fn gotoHandler(
     var asta = ctx.initAstaWithArena(arena, handle);
     defer asta.deinit();
 
-    const source_index = offsets.positionToIndex(handle.tree.source, request.position, ctx.offset_encoding);
+    const source_index = ctx.positionToIndex(handle, request.position);
     const pos_context = try Asta.getPositionContext(arena, &handle.tree, source_index, true);
 
     const response = switch (pos_context) {

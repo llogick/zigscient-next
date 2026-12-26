@@ -101,7 +101,7 @@ pub const Builder = struct {
 
         const tree = &builder.handle.tree;
 
-        const source_index = offsets.positionToIndex(tree.source, range.start, builder.offset_encoding);
+        const source_index = builder.handle.line_index.positionToIndex(tree.source, range.start, builder.offset_encoding);
 
         const ctx = try Asta.getPositionContext(builder.arena, tree, source_index, true);
         if (ctx != .string_literal) return;
@@ -122,12 +122,12 @@ pub const Builder = struct {
     }
 
     pub fn createTextEditLoc(self: *Builder, loc: offsets.Loc, new_text: []const u8) types.TextEdit {
-        const range = offsets.locToRange(self.handle.tree.source, loc, self.offset_encoding);
+        const range = self.handle.line_index.locToRange(self.handle.tree.source, loc, self.offset_encoding);
         return .{ .range = range, .newText = new_text };
     }
 
     pub fn createTextEditPos(self: *Builder, index: usize, new_text: []const u8) types.TextEdit {
-        const position = offsets.indexToPosition(self.handle.tree.source, index, self.offset_encoding);
+        const position = self.handle.line_index.indexToPosition(self.handle.tree.source, index, self.offset_encoding);
         return .{ .range = .{ .start = position, .end = position }, .newText = new_text };
     }
 
@@ -682,12 +682,9 @@ fn handleUnorganizedImport(builder: *Builder) error{OutOfMemory}!void {
             loc.* = import_decl.getLoc(tree, true);
         }
 
-        const import_ranges = try builder.arena.alloc(types.Range, imports.len);
-        try offsets.multiple.locToRange(builder.arena, tree.source, import_locs, import_ranges, builder.offset_encoding);
-
-        for (import_ranges) |range| {
+        for (import_locs) |import_loc| {
             try edits.append(builder.arena, .{
-                .range = range,
+                .range = builder.handle.line_index.locToRange(tree.source, import_loc, builder.offset_encoding),
                 .newText = "",
             });
         }

@@ -47,6 +47,318 @@ pub const advancePosition = offsets.advancePosition;
 pub const countCodeUnits = offsets.countCodeUnits;
 pub const getNCodeUnitByteCount = offsets.getNCodeUnitByteCount;
 
+/// Sorted byte offsets of each line's first byte: `line_starts[0] == 0`, and
+/// every `'\n'` contributes an entry for the byte after it (a trailing newline
+/// thus yields a final entry at `text.len`, the empty last line).
+///
+/// Built once from the source and kept in sync with `update()` so
+/// position<->index conversion is O(log line count + line length) instead of
+/// scanning the whole document per call.
+pub const LineIndex = struct {
+    line_starts: std.ArrayList(u32) = .empty,
+
+    /// Builds the index from `text` in one scan.
+    pub fn build(gpa: std.mem.Allocator, text: []const u8) error{OutOfMemory}!LineIndex {
+        var self: LineIndex = .{};
+        errdefer self.deinit(gpa);
+        try self.line_starts.append(gpa, 0);
+        for (text, 0..) |c, i| {
+            if (c == '\n') try self.line_starts.append(gpa, @intCast(i + 1));
+        }
+        return self;
+    }
+
+    pub fn deinit(self: *LineIndex, gpa: std.mem.Allocator) void {
+        self.line_starts.deinit(gpa);
+        self.* = .{};
+    }
+
+    fn upperBound(starts: []const u32, value: u32) usize {
+        var lo: usize = 0;
+        var hi: usize = starts.len;
+        while (lo < hi) {
+            const mid = lo + (hi - lo) / 2;
+            if (starts[mid] <= value) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        return lo;
+    }
+
+    const UpdatePlan = struct {
+        lo: u32,
+        prefix_end: usize,
+        suffix_start: usize,
+        new_lines: usize,
+        new_total: usize,
+        delta: i64,
+    };
+
+    fn plan(self: *const LineIndex, lo: usize, hi: usize, new_text: []const u8) UpdatePlan {
+        assert(lo <= hi);
+        const lo32: u32 = @intCast(lo);
+        const hi32: u32 = @intCast(hi);
+        const starts = self.line_starts.items;
+        // Keep starts at or before `lo` (an edit at a line start keeps that
+        // start); drop starts in (lo, hi] (their bytes, including the newline
+        // that introduced them, are replaced).
+        const prefix_end = upperBound(starts, lo32);
+        const suffix_start = upperBound(starts, hi32);
+        var new_lines: usize = 0;
+        for (new_text) |c| {
+            if (c == '\n') new_lines += 1;
+        }
+        return .{
+            .lo = lo32,
+            .prefix_end = prefix_end,
+            .suffix_start = suffix_start,
+            .new_lines = new_lines,
+            .new_total = prefix_end + new_lines + (starts.len - suffix_start),
+            .delta = @as(i64, @intCast(new_text.len)) - @as(i64, @intCast(hi - lo)),
+        };
+    }
+
+    /// Reserves the capacity `updateAssumeCapacity()` needs. Call this before
+    /// mutating the text so a later OOM cannot leave a mutated buffer with a
+    /// stale index.
+    pub fn ensureCapacityForUpdate(
+        self: *LineIndex,
+        gpa: std.mem.Allocator,
+        lo: usize,
+        hi: usize,
+        new_text: []const u8,
+    ) error{OutOfMemory}!void {
+        const p = self.plan(lo, hi, new_text);
+        try self.line_starts.ensureTotalCapacity(gpa, p.new_total);
+    }
+
+    /// Updates the index for the splice that replaced `[lo, hi)` (pre-splice
+    /// offsets) with `new_text`. Capacity must already cover the result (see
+    /// `ensureCapacityForUpdate`).
+    pub fn updateAssumeCapacity(self: *LineIndex, lo: usize, hi: usize, new_text: []const u8) void {
+        const p = self.plan(lo, hi, new_text);
+        const old_len = self.line_starts.items.len;
+        self.line_starts.resizeAssumeCapacity(@max(old_len, p.new_total));
+        const buf = self.line_starts.items;
+
+        const keep_suffix = old_len - p.suffix_start;
+        const dst_start = p.prefix_end + p.new_lines;
+        if (keep_suffix > 0 and dst_start != p.suffix_start) {
+            const src = buf[p.suffix_start..][0..keep_suffix];
+            const dst = buf[dst_start..][0..keep_suffix];
+            if (dst_start < p.suffix_start) {
+                std.mem.copyForwards(u32, dst, src);
+            } else {
+                std.mem.copyBackwards(u32, dst, src);
+            }
+        }
+        if (keep_suffix > 0 and p.delta != 0) {
+            for (buf[dst_start..][0..keep_suffix]) |*start| {
+                start.* = @intCast(@as(i64, start.*) + p.delta);
+            }
+        }
+
+        var write = p.prefix_end;
+        for (new_text, 0..) |c, i| {
+            if (c != '\n') continue;
+            buf[write] = @intCast(@as(usize, p.lo) + i + 1);
+            write += 1;
+        }
+        assert(write == p.prefix_end + p.new_lines);
+        self.line_starts.items.len = p.new_total;
+    }
+
+    /// Applies an edit to the index: `[lo, hi)` in the pre-splice buffer was
+    /// replaced by `new_text`. Callers splice the bytes themselves and must
+    /// keep the index and buffer in step.
+    pub fn update(
+        self: *LineIndex,
+        gpa: std.mem.Allocator,
+        lo: usize,
+        hi: usize,
+        new_text: []const u8,
+    ) error{OutOfMemory}!void {
+        try self.ensureCapacityForUpdate(gpa, lo, hi, new_text);
+        self.updateAssumeCapacity(lo, hi, new_text);
+    }
+
+    /// Converts `position` to a byte offset using the line index.
+    pub fn positionToIndex(
+        self: *const LineIndex,
+        text: []const u8,
+        position: Position,
+        encoding: Encoding,
+    ) usize {
+        const starts = self.line_starts.items;
+        const line: usize = position.line;
+        if (line >= starts.len) return text.len;
+        const line_start: usize = starts[line];
+        const line_text = std.mem.sliceTo(text[line_start..], '\n');
+        return line_start + getNCodeUnitByteCount(line_text, position.character, encoding);
+    }
+
+    /// Converts byte offset `index` to a `Position` using the line index.
+    pub fn indexToPosition(
+        self: *const LineIndex,
+        text: []const u8,
+        index: usize,
+        encoding: Encoding,
+    ) Position {
+        assert(index <= text.len);
+        const starts = self.line_starts.items;
+        const line_idx = upperBound(starts, @intCast(index)) - 1;
+        const line_start: usize = starts[line_idx];
+        return .{
+            .line = @intCast(line_idx),
+            .character = @intCast(countCodeUnits(text[line_start..index], encoding)),
+        };
+    }
+
+    pub fn rangeToLoc(
+        self: *const LineIndex,
+        text: []const u8,
+        range: Range,
+        encoding: Encoding,
+    ) Loc {
+        assert(orderPosition(range.start, range.end) != .gt);
+        const start = self.positionToIndex(text, range.start, encoding);
+        const end = self.positionToIndex(text, range.end, encoding);
+        return .{ .start = start, .end = @max(start, end) };
+    }
+
+    pub fn locToRange(
+        self: *const LineIndex,
+        text: []const u8,
+        loc: Loc,
+        encoding: Encoding,
+    ) Range {
+        assert(loc.start <= loc.end and loc.end <= text.len);
+        return .{
+            .start = self.indexToPosition(text, loc.start, encoding),
+            .end = self.indexToPosition(text, loc.end, encoding),
+        };
+    }
+};
+
+test "LineIndex matches slice scans for positions and ranges" {
+    const encodings = [_]Encoding{ .@"utf-8", .@"utf-16", .@"utf-32" };
+    const texts = [_][]const u8{
+        "",
+        "a",
+        "a\n",
+        "\n\n",
+        "fn foo() void {\n    return;\n}\n",
+        "a¶↉🠁\nb¶↉🠁\n",
+    };
+    const allocator = std.testing.allocator;
+
+    for (texts) |text| {
+        var index = try LineIndex.build(allocator, text);
+        defer index.deinit(allocator);
+
+        for (encodings) |encoding| {
+            for (0..index.line_starts.items.len + 2) |line| {
+                for ([_]u32{ 0, 1, 2, 3, 5, 100 }) |character| {
+                    const position: Position = .{ .line = @intCast(line), .character = character };
+                    try std.testing.expectEqual(
+                        offsets.positionToIndex(text, position, encoding),
+                        index.positionToIndex(text, position, encoding),
+                    );
+                }
+            }
+
+            for (0..text.len + 1) |offset| {
+                // `indexToPosition` counts code units over a valid UTF-8 slice;
+                // an offset in the middle of a codepoint is never a valid input.
+                if (offset < text.len and (text[offset] & 0xC0) == 0x80) continue;
+                try std.testing.expectEqual(
+                    offsets.indexToPosition(text, offset, encoding),
+                    index.indexToPosition(text, offset, encoding),
+                );
+            }
+
+            try std.testing.expectEqual(
+                offsets.rangeToLoc(text, .{
+                    .start = .{ .line = 0, .character = 1 },
+                    .end = .{ .line = 1, .character = 2 },
+                }, encoding),
+                index.rangeToLoc(text, .{
+                    .start = .{ .line = 0, .character = 1 },
+                    .end = .{ .line = 1, .character = 2 },
+                }, encoding),
+            );
+
+            const loc: Loc = .{ .start = 0, .end = @min(3, text.len) };
+            try std.testing.expectEqual(
+                offsets.locToRange(text, loc, encoding),
+                index.locToRange(text, loc, encoding),
+            );
+        }
+    }
+}
+
+test "LineIndex update stays equal to a fresh build" {
+    const allocator = std.testing.allocator;
+
+    var buf: std.ArrayList(u8) = .empty;
+    defer buf.deinit(allocator);
+    try buf.appendSlice(allocator, "const a = 1;\nconst b = 2;\n");
+
+    var index = try LineIndex.build(allocator, buf.items);
+    defer index.deinit(allocator);
+
+    try testLineIndexEdit(allocator, &buf, &index, 0, 0, "// header\n");
+    try testLineIndexEdit(allocator, &buf, &index, 12, 12, "xyz");
+    try testLineIndexEdit(allocator, &buf, &index, 20, 26, ";\n\nfn f() void {}\n");
+    try testLineIndexEdit(allocator, &buf, &index, 0, 9, "");
+    try testLineIndexEdit(allocator, &buf, &index, 0, 0, "a\nb\n\nc\n");
+    try testLineIndexEdit(allocator, &buf, &index, buf.items.len, buf.items.len, "tail");
+    try testLineIndexEdit(allocator, &buf, &index, buf.items.len - 1, buf.items.len, "");
+    try testLineIndexEdit(allocator, &buf, &index, 2, 6, "\n");
+    try testLineIndexEdit(allocator, &buf, &index, 0, buf.items.len, "x\ny");
+    try testLineIndexEdit(allocator, &buf, &index, 1, 1, "\n\n");
+}
+
+fn testLineIndexEdit(
+    allocator: std.mem.Allocator,
+    buf: *std.ArrayList(u8),
+    index: *LineIndex,
+    lo_in: usize,
+    hi_in: usize,
+    text: []const u8,
+) !void {
+    const lo = @min(lo_in, buf.items.len);
+    const hi = @min(@max(hi_in, lo), buf.items.len);
+
+    // Mirror the splice: reserve index capacity before mutating the buffer.
+    try index.ensureCapacityForUpdate(allocator, lo, hi, text);
+    try buf.replaceRange(allocator, lo, hi - lo, text);
+    index.updateAssumeCapacity(lo, hi, text);
+
+    var fresh = try LineIndex.build(allocator, buf.items);
+    defer fresh.deinit(allocator);
+    try std.testing.expectEqualSlices(u32, fresh.line_starts.items, index.line_starts.items);
+
+    for (0..buf.items.len + 1) |offset| {
+        if (offset < buf.items.len and (buf.items[offset] & 0xC0) == 0x80) continue;
+        try std.testing.expectEqual(
+            offsets.indexToPosition(buf.items, offset, .@"utf-8"),
+            index.indexToPosition(buf.items, offset, .@"utf-8"),
+        );
+    }
+    for (0..index.line_starts.items.len + 1) |line| {
+        for ([_]u32{ 0, 1, 2, 4 }) |character| {
+            const position: Position = .{ .line = @intCast(line), .character = character };
+            try std.testing.expectEqual(
+                offsets.positionToIndex(buf.items, position, .@"utf-8"),
+                index.positionToIndex(buf.items, position, .@"utf-8"),
+            );
+        }
+    }
+}
+
 pub const SourceIndexToTokenIndexResult = union(enum) {
     /// The source index is inside of whitespace.
     none: struct {

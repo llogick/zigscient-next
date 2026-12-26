@@ -674,7 +674,7 @@ pub fn generalReferencesHandler(ctx: FeatureContext, request: GeneralReferencesR
     const handle = ctx.document_store.getHandle(request.uri()) orelse return null;
     if (handle.tree.mode == .zon) return null;
 
-    const source_index = offsets.positionToIndex(handle.tree.source, request.position(), ctx.offset_encoding);
+    const source_index = ctx.positionToIndex(handle, request.position());
     const pos_context = try Asta.getPositionContext(ctx.allocator, &handle.tree, source_index, true);
 
     var asta = ctx.initAstaWithArena(arena, handle);

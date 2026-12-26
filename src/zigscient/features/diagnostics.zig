@@ -49,7 +49,7 @@ pub fn generateDiagnostics(
         var wip: std.zig.ErrorBundle.Wip = try .init(ctx.allocator);
         defer wip.deinit();
 
-        try collectParseDiagnostics(&handle.tree, &wip);
+        try collectParseDiagnostics(handle, &wip);
         if (handle.getChangePending() == true) {
             // log.err("!genDiag  : ignoring parse diags", .{});
             return;
@@ -222,10 +222,11 @@ fn runUpdate(comp: *compiler.Compilation) compiler.Compilation.UpdateError!void 
     return comp.update(.none);
 }
 
-fn collectParseDiagnostics(tree: *const Ast, eb: *std.zig.ErrorBundle.Wip) error{OutOfMemory}!void {
+fn collectParseDiagnostics(handle: *DocumentStore.Handle, eb: *std.zig.ErrorBundle.Wip) error{OutOfMemory}!void {
     const tracy_zone = tracy.trace(@src());
     defer tracy_zone.end();
 
+    const tree = &handle.tree;
     if (tree.errors.len == 0) return;
 
     const allocator = eb.gpa;
@@ -244,7 +245,7 @@ fn collectParseDiagnostics(tree: *const Ast, eb: *std.zig.ErrorBundle.Wip) error
         tree.renderError(err, &aw.writer) catch return error.OutOfMemory;
         try notes.append(allocator, try eb.addErrorMessage(.{
             .msg = try eb.addString(aw.written()),
-            .src_loc = try errorBundleSourceLocationFromToken(tree, eb, err.token),
+            .src_loc = try errorBundleSourceLocationFromToken(handle, eb, err.token),
         }));
     }
 
@@ -252,7 +253,7 @@ fn collectParseDiagnostics(tree: *const Ast, eb: *std.zig.ErrorBundle.Wip) error
     tree.renderError(current_error, &aw.writer) catch return error.OutOfMemory;
     try eb.addRootErrorMessage(.{
         .msg = try eb.addString(aw.written()),
-        .src_loc = try errorBundleSourceLocationFromToken(tree, eb, current_error.token),
+        .src_loc = try errorBundleSourceLocationFromToken(handle, eb, current_error.token),
         .notes_len = @intCast(notes.items.len),
     });
 
@@ -261,12 +262,13 @@ fn collectParseDiagnostics(tree: *const Ast, eb: *std.zig.ErrorBundle.Wip) error
 }
 
 fn errorBundleSourceLocationFromToken(
-    tree: *const Ast,
+    handle: *DocumentStore.Handle,
     eb: *std.zig.ErrorBundle.Wip,
     token: Ast.TokenIndex,
 ) error{OutOfMemory}!std.zig.ErrorBundle.SourceLocationIndex {
+    const tree = &handle.tree;
     const loc = offsets.tokenToLoc(tree, token);
-    const pos = offsets.indexToPosition(tree.source, loc.start, .@"utf-8");
+    const pos = handle.line_index.indexToPosition(tree.source, loc.start, .@"utf-8");
     const line = offsets.lineSliceAtIndex(tree.source, loc.start);
 
     return try eb.addSourceLocation(.{
@@ -512,20 +514,28 @@ pub fn getErrorBundleFromStderr(
             .character = (std.fmt.parseInt(u32, column_string, 10) catch continue) -| 1,
         };
 
-        const maybe_source: ?[:0]const u8 = switch (path_resolution) {
-            .single_source_file => |source| source,
+        const Source = struct {
+            bytes: [:0]const u8,
+            line_index: ?*const offsets.LineIndex,
+        };
+        const maybe_source: ?Source = switch (path_resolution) {
+            .single_source_file => |source| .{ .bytes = source, .line_index = null },
             .dynamic => |dynamic| source: {
                 const file_path = try std.fs.path.resolveAlloc(allocator, &.{ dynamic.base_path, src_path });
                 defer allocator.free(file_path);
                 const file_uri = try URI.fromPath(allocator, file_path);
                 defer allocator.free(file_uri);
                 const handle = try dynamic.document_store.getOrLoadHandle(file_uri) orelse break :source null;
-                break :source handle.tree.source;
+                break :source .{ .bytes = handle.tree.source, .line_index = &handle.line_index };
             },
         };
 
-        const src_loc = if (maybe_source) |source| src_loc: {
-            const source_index = offsets.positionToIndex(source, utf8_position, .@"utf-8");
+        const src_loc = if (maybe_source) |resolved| src_loc: {
+            const source = resolved.bytes;
+            const source_index = if (resolved.line_index) |line_index|
+                line_index.positionToIndex(source, utf8_position, .@"utf-8")
+            else
+                offsets.positionToIndex(source, utf8_position, .@"utf-8");
             const source_loc = offsets.lineLocAtIndex(source, source_index);
 
             const loc = offsets.tokenIndexToLoc(source, source_index);

@@ -9,6 +9,7 @@ const context = @import("harness/context.zig");
 
 const DocumentStore = ls_kit.DocumentStore;
 const Handle = DocumentStore.Handle;
+const offsets = ls_kit.offsets;
 
 /// A temp directory plus its absolute path, for tests that load real files
 /// through `DocumentStore` (which requires absolute fs paths).
@@ -330,6 +331,56 @@ test "DocumentStore - refresh leaves an LSP-synced buffer untouched" {
     // A watched deletion must not remove an open buffer either.
     try std.testing.expect(!try store.refreshDocumentFromFileSystem(uri, true));
     try std.testing.expect(store.getHandle(uri).? == handle);
+}
+
+test "DocumentStore - line index tracks applyContentChanges splices" {
+    const server = try context.createServer(null);
+    defer server.destroy();
+    const store = &server.document_store;
+    const types = ls_kit.lsp.types;
+
+    const uri = "file:///line_index_document.zig";
+    try store.openLspSyncedDocument(uri, "const a = 1;\nconst b = 2;\n");
+    const handle = store.getHandle(uri) orelse return error.MissingHandle;
+
+    const changes = [_]types.TextDocument.ContentChangeEvent{
+        .{ .text_document_content_change_partial = .{
+            .range = .{
+                .start = .{ .line = 0, .character = 10 },
+                .end = .{ .line = 0, .character = 12 },
+            },
+            .rangeLength = 2,
+            .text = "10;\nconst c = 3;",
+        } },
+        // Expressed in the coordinates produced by the first change.
+        .{ .text_document_content_change_partial = .{
+            .range = .{
+                .start = .{ .line = 2, .character = 10 },
+                .end = .{ .line = 2, .character = 12 },
+            },
+            .rangeLength = null,
+            .text = "20;",
+        } },
+    };
+    try handle.applyContentChanges(&changes, .@"utf-8", &server.diagnostics_collection);
+
+    const expected = "const a = 10;\nconst c = 3;\nconst b = 20;\n";
+    try std.testing.expectEqualStrings(expected, handle.tree.source);
+
+    // The maintained index must equal one built from scratch over the result.
+    var fresh = try offsets.LineIndex.build(std.testing.allocator, expected);
+    defer fresh.deinit(std.testing.allocator);
+    try std.testing.expectEqualSlices(u32, fresh.line_starts.items, handle.line_index.line_starts.items);
+
+    // And conversions after the edit go through the updated index.
+    const start = handle.line_index.positionToIndex(handle.tree.source, .{ .line = 2, .character = 10 }, .@"utf-8");
+    const end = handle.line_index.positionToIndex(handle.tree.source, .{ .line = 2, .character = 12 }, .@"utf-8");
+    try std.testing.expectEqualStrings("20", handle.tree.source[start..end]);
+    const line_end = std.mem.indexOfScalar(u8, handle.tree.source, '\n').?;
+    try std.testing.expectEqual(
+        types.Position{ .line = 0, .character = @intCast(line_end) },
+        handle.line_index.indexToPosition(handle.tree.source, line_end, .@"utf-8"),
+    );
 }
 
 test "DocumentStore - refresh never creates a handle for an absent or removed file" {

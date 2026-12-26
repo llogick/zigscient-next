@@ -194,25 +194,10 @@ const Builder = struct {
     }
 
     fn getInlayHints(self: *Builder, offset_encoding: offsets.Encoding) error{OutOfMemory}![]types.InlayHint {
-        const source_indices = try self.arena.alloc(usize, self.hints.items.len);
-        for (source_indices, self.hints.items) |*index, hint| {
-            index.* = hint.index;
-        }
-
-        const positions = try self.arena.alloc(types.Position, self.hints.items.len);
-
-        try offsets.multiple.indexToPosition(
-            self.arena,
-            self.handle.tree.source,
-            source_indices,
-            positions,
-            offset_encoding,
-        );
-
         const converted_hints = try self.arena.alloc(types.InlayHint, self.hints.items.len);
-        for (converted_hints, self.hints.items, positions) |*converted_hint, hint, position| {
+        for (converted_hints, self.hints.items) |*converted_hint, hint| {
             converted_hint.* = .{
-                .position = position,
+                .position = self.handle.line_index.indexToPosition(self.handle.tree.source, hint.index, offset_encoding),
                 .label = .{ .string = hint.label },
                 .kind = hint.kind,
                 .tooltip = if (hint.tooltip) |tooltip| .{ .markup_content = tooltip } else null,

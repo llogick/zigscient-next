@@ -305,7 +305,7 @@ fn hoverDefinitionLabel(
                 .value = (try hoverSymbol(b, arena, decl)) orelse return null,
             },
         },
-        .range = offsets.locToRange(b.zdoc.tree.source, loc, b.offset_encoding),
+        .range = b.zdoc.line_index.locToRange(b.zdoc.tree.source, loc, b.offset_encoding),
     };
 }
 
@@ -353,7 +353,7 @@ fn hoverDefinitionBuiltin(
                 .value = contents.items,
             },
         },
-        .range = offsets.locToRange(b.zdoc.tree.source, name_loc, b.offset_encoding),
+        .range = b.zdoc.line_index.locToRange(b.zdoc.tree.source, name_loc, b.offset_encoding),
     };
 }
 
@@ -524,7 +524,7 @@ fn hoverDefinitionFieldAccess(
                 else => try std.mem.join(arena, "\n\n", content.items),
             },
         } },
-        .range = offsets.locToRange(b.zdoc.tree.source, highlight_loc, b.offset_encoding),
+        .range = b.zdoc.line_index.locToRange(b.zdoc.tree.source, highlight_loc, b.offset_encoding),
     };
 }
 
@@ -596,7 +596,7 @@ fn hoverDefinitionNumberLiteral(
             .kind = b.markup_kind,
             .value = hover_text,
         } },
-        .range = offsets.locToRange(b.zdoc.tree.source, num_loc, b.offset_encoding),
+        .range = b.zdoc.line_index.locToRange(b.zdoc.tree.source, num_loc, b.offset_encoding),
     };
 }
 
@@ -665,7 +665,7 @@ fn hoverKeyword(
             .kind = b.markup_kind,
             .value = output.items,
         } },
-        .range = offsets.locToRange(b.zdoc.tree.source, offsets.tokenToLoc(tree, token_index), b.offset_encoding),
+        .range = b.zdoc.line_index.locToRange(b.zdoc.tree.source, offsets.tokenToLoc(tree, token_index), b.offset_encoding),
     };
 }
 

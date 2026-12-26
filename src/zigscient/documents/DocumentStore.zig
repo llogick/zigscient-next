@@ -656,7 +656,7 @@ pub fn refreshDocumentFromFileSystem(self: *DocumentStore, uri: Uri, should_dele
         if (handle.isLspSynced()) return false;
 
         new_handle_owned = false;
-        replaced = handle.replaceParsedContent(new_handle.ast, new_handle.tree, loaded.mtime);
+        replaced = handle.replaceParsedContent(new_handle.ast, new_handle.tree, new_handle.line_index, loaded.mtime);
         handle.computed_data.clear(self.allocator);
     }
 

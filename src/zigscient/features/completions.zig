@@ -547,8 +547,8 @@ fn prepareFunctionCompletion(builder: *Builder) PrepareFunctionCompletionResult 
         format = .snippet;
     }
 
-    const insert_range = offsets.locToRange(source, insert_loc, builder.ctx.offset_encoding);
-    const replace_range = offsets.locToRange(source, replace_loc, builder.ctx.offset_encoding);
+    const insert_range = builder.orig_handle.line_index.locToRange(source, insert_loc, builder.ctx.offset_encoding);
+    const replace_range = builder.orig_handle.line_index.locToRange(source, replace_loc, builder.ctx.offset_encoding);
 
     builder.cached_prepare_function_completion_result = .{ insert_range, replace_range, format };
     return builder.cached_prepare_function_completion_result.?;
@@ -871,8 +871,8 @@ fn completeFileSystemStringLiteral(builder: *Builder, pos_context: Asta.Position
     const insert_loc: offsets.Loc = .{ .start = after_separator_index, .end = builder.source_index };
     const replace_loc: offsets.Loc = .{ .start = after_separator_index, .end = next_separator_index orelse string_content_loc.end };
 
-    const insert_range = offsets.locToRange(source, insert_loc, builder.ctx.offset_encoding);
-    const replace_range = offsets.locToRange(source, replace_loc, builder.ctx.offset_encoding);
+    const insert_range = builder.orig_handle.line_index.locToRange(source, insert_loc, builder.ctx.offset_encoding);
+    const replace_range = builder.orig_handle.line_index.locToRange(source, replace_loc, builder.ctx.offset_encoding);
 
     if (pos_context == .import_string_literal) {
         try builder.completions.ensureUnusedCapacity(builder.arena, 2);
@@ -948,7 +948,7 @@ fn completeFileSystemStringLiteral(builder: *Builder, pos_context: Asta.Position
             }
         }
 
-        const string_content_range = offsets.locToRange(source, .{ .start = insert_loc.start, .end = string_content_loc.end }, builder.ctx.offset_encoding);
+        const string_content_range = builder.orig_handle.line_index.locToRange(source, .{ .start = insert_loc.start, .end = string_content_loc.end }, builder.ctx.offset_encoding);
 
         // completions on module replace the entire string literal
         for (builder.completions.items) |*item| {
@@ -1070,8 +1070,8 @@ pub fn completionAtIndex(
     if (completions.len == 0) return null;
 
     const identifier_loc = prepareCompletionLoc(&handle.tree, source_index);
-    const insert_range = offsets.locToRange(source, .{ .start = identifier_loc.start, .end = source_index }, ctx.offset_encoding);
-    const replace_range = offsets.locToRange(source, .{ .start = identifier_loc.start, .end = identifier_loc.end }, ctx.offset_encoding);
+    const insert_range = handle.line_index.locToRange(source, .{ .start = identifier_loc.start, .end = source_index }, ctx.offset_encoding);
+    const replace_range = handle.line_index.locToRange(source, .{ .start = identifier_loc.start, .end = identifier_loc.end }, ctx.offset_encoding);
 
     for (completions) |*item| {
         if (item.textEdit == null) {
@@ -1794,8 +1794,8 @@ fn collectErrorSetTypeFields(
         const ctx = builder.ctx;
         var identifier_loc = prepareCompletionLoc(&handle.tree, source_index);
         identifier_loc.start = identifier_loc.start - @intFromBool(!kw_error_present and offsets.sourceIndexToTokenIndex(&tree, source_index).pickPreferred(&.{.period}, &tree) != null);
-        const insert_range = offsets.locToRange(source, identifier_loc, ctx.offset_encoding);
-        const replace_range = offsets.locToRange(source, identifier_loc, ctx.offset_encoding);
+        const insert_range = handle.line_index.locToRange(source, identifier_loc, ctx.offset_encoding);
+        const replace_range = handle.line_index.locToRange(source, identifier_loc, ctx.offset_encoding);
 
         try builder.completions.append(builder.arena, .{
             .label = label,

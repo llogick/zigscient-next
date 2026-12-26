@@ -186,6 +186,11 @@ ast: extd_zccs.Ast,
 /// std.zig.Ast compatible mapping of the custom AST ('ast`)
 /// Never .deinit directly
 tree: Ast,
+/// Line-start byte offsets for the document text, kept in step with the
+/// source bytes by `spliceText` and `replaceParsedContent`. Read by concurrent
+/// feature tasks; only serialized document handlers mutate it (the server
+/// drains in-flight tasks before `didChange`), the same protocol as `tree`.
+line_index: offsets.LineIndex,
 
 /// Set by the main thread / read by server.generateDiagnostics and AstCheck
 change_pending: std.atomic.Value(bool) = .init(false),
@@ -229,12 +234,16 @@ pub fn init(
     var custom_ast = try createAst(allocator, text, kind, lsp_synced);
     errdefer custom_ast.destroy();
 
+    var line_index = try offsets.LineIndex.build(allocator, custom_ast.source);
+    errdefer line_index.deinit(allocator);
+
     const std_ast = custom_ast.toStdAst();
 
     return .{
         .uri = uri,
         .ast = custom_ast,
         .tree = std_ast,
+        .line_index = line_index,
         .impl = .{
             .status = .init(@bitCast(Status{
                 .lsp_synced = lsp_synced,
@@ -271,6 +280,7 @@ pub fn deinit(self: *ZigDoc) void {
     const allocator = self.ast.gpa;
 
     self.deinitAstDeps();
+    self.line_index.deinit(allocator);
     self.ast.destroy();
 
     switch (self.impl.associated_build_file) {
@@ -290,11 +300,13 @@ pub fn deinit(self: *ZigDoc) void {
 pub const ReplacedContent = struct {
     ast: extd_zccs.Ast,
     tree_mode: Ast.Mode,
+    line_index: offsets.LineIndex,
     import_uris: ?[]Uri,
     document_scope: ?DocumentScope,
     zzoiir: ?ZirOrZoir,
 
     pub fn deinit(self: *ReplacedContent, allocator: std.mem.Allocator) void {
+        self.line_index.deinit(allocator);
         if (self.zzoiir) |*zzoiir| switch (self.tree_mode) {
             .zig => zzoiir.zig.deinit(allocator),
             .zon => zzoiir.zon.deinit(allocator),
@@ -323,12 +335,14 @@ pub fn replaceParsedContent(
     self: *ZigDoc,
     ast: extd_zccs.Ast,
     tree: Ast,
+    line_index: offsets.LineIndex,
     mtime: std.Io.Timestamp,
 ) ReplacedContent {
     const status = self.getStatus();
     const replaced: ReplacedContent = .{
         .ast = self.ast,
         .tree_mode = self.tree.mode,
+        .line_index = self.line_index,
         .import_uris = self.impl.import_uris,
         .document_scope = if (status.has_document_scope) self.impl.document_scope else null,
         .zzoiir = if (status.has_zzoiir) self.impl.zzoiir else null,
@@ -336,6 +350,7 @@ pub fn replaceParsedContent(
 
     self.ast = ast;
     self.tree = tree;
+    self.line_index = line_index;
     self.mtime = mtime;
     self.impl.import_uris = null;
     // No lazy computation can be in flight: the caller holds `impl.lock`.
@@ -658,6 +673,22 @@ const FullTextChange = struct {
     last_full_text_index: ?usize,
 };
 
+/// Source bytes excluding the trailing NUL sentinel, matching the text the
+/// line index describes and the view `FeatureContext` gets from `tree.source`.
+fn sourceBytes(self: *const ZigDoc) []const u8 {
+    return self.ast.bytes.items[0 .. self.ast.bytes.items.len - 1];
+}
+
+/// Splices `[lo, hi)` of the source bytes with `text`, keeping the line index
+/// in step. Every in-place edit of the source bytes goes through this function
+/// so the line index cannot drift from the text.
+fn spliceText(self: *ZigDoc, lo: usize, hi: usize, text: []const u8) error{OutOfMemory}!void {
+    assert(lo <= hi and hi <= self.ast.bytes.items.len - 1);
+    try self.line_index.ensureCapacityForUpdate(self.ast.gpa, lo, hi, text);
+    try self.ast.bytes.replaceRange(self.ast.gpa, lo, hi - lo, text);
+    self.line_index.updateAssumeCapacity(lo, hi, text);
+}
+
 /// Scan the change list from the tail for a full-text change and apply it.
 ///
 /// A full-text change either replaces the whole text (a
@@ -677,9 +708,9 @@ fn findFullTextChange(
             .text_document_content_change_partial => |pcc| {
                 if (pcc.rangeLength) |rl| if (rl != self.ast.bytes.items.len - 1) continue;
                 // sometimes partial masks a whole
-                const loc = offsets.rangeToLoc(self.ast.bytes.items, pcc.range, encoding);
+                const loc = self.line_index.rangeToLoc(self.sourceBytes(), pcc.range, encoding);
                 if (loc.start == 0 and loc.end == self.ast.bytes.items.len - 1) {
-                    try self.ast.bytes.replaceRange(self.ast.gpa, 0, self.ast.bytes.items.len - 1, pcc.text);
+                    try self.spliceText(0, self.ast.bytes.items.len - 1, pcc.text);
                     return .{
                         .idx_lo = 0,
                         .idx_hi = @intCast(@max(self.ast.bytes.items.len - 1, prev_bytes_len - 1)),
@@ -688,7 +719,7 @@ fn findFullTextChange(
                 }
             },
             .text_document_content_change_whole_document => |content_change| {
-                try self.ast.bytes.replaceRange(self.ast.gpa, 0, self.ast.bytes.items.len - 1, content_change.text);
+                try self.spliceText(0, self.ast.bytes.items.len - 1, content_change.text);
                 return .{
                     .idx_lo = 0,
                     .idx_hi = @intCast(@max(self.ast.bytes.items.len - 1, prev_bytes_len - 1)),
@@ -716,13 +747,13 @@ fn applyPartialChanges(
     for (changes) |item| {
         const content_change = item.text_document_content_change_partial;
 
-        const loc = offsets.rangeToLoc(self.ast.bytes.items, content_change.range, encoding);
+        const loc = self.line_index.rangeToLoc(self.sourceBytes(), content_change.range, encoding);
 
         if (loc.start < idx_lo.*) idx_lo.* = @intCast(loc.start);
         const upper_index: u32 = @intCast(loc.end);
         if (idx_hi.* < upper_index) idx_hi.* = upper_index;
 
-        try self.ast.bytes.replaceRange(self.ast.gpa, loc.start, loc.end - loc.start, content_change.text);
+        try self.spliceText(loc.start, loc.end, content_change.text);
     }
 }
 

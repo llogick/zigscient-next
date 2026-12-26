@@ -86,15 +86,15 @@ pub fn zigHandle(self: FeatureContext, uri: []const u8) ?*DocumentStore.Handle {
 }
 
 pub fn positionToIndex(self: FeatureContext, handle: *DocumentStore.Handle, position: types.Position) usize {
-    return offsets.positionToIndex(handle.tree.source, position, self.offset_encoding);
+    return handle.line_index.positionToIndex(handle.tree.source, position, self.offset_encoding);
 }
 
 pub fn rangeToLoc(self: FeatureContext, handle: *DocumentStore.Handle, range: types.Range) offsets.Loc {
-    return offsets.rangeToLoc(handle.tree.source, range, self.offset_encoding);
+    return handle.line_index.rangeToLoc(handle.tree.source, range, self.offset_encoding);
 }
 
 pub fn locToRange(self: FeatureContext, handle: *DocumentStore.Handle, loc: offsets.Loc) types.Range {
-    return offsets.locToRange(handle.tree.source, loc, self.offset_encoding);
+    return handle.line_index.locToRange(handle.tree.source, loc, self.offset_encoding);
 }
 
 /// Initializes an `Asta` in the context's request arena.
