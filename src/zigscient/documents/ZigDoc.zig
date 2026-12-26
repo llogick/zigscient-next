@@ -14,6 +14,7 @@ const lsp = @import("lsp");
 const extd_zccs = @import("extended-zccs");
 const Asta = @import("../analysis/Asta.zig");
 const BldDoc = @import("BldDoc.zig");
+const ChangeApplier = @import("ChangeApplier.zig");
 const DocumentStore = @import("DocumentStore.zig");
 const logkv = @import("../util/logkv.zig");
 const DocumentScope = @import("../analysis/DocumentScope.zig");
@@ -660,101 +661,14 @@ fn createAst(allocator: std.mem.Allocator, new_text: [:0]const u8, kind: extd_zc
     return custom_ast;
 }
 
-/// The result of a full-text-change scan: the lowest and highest byte offsets
-/// affected by the change(s) and the index of the last full-text change in the
-/// original change list (or null when there is none).
-const FullTextChange = struct {
-    /// Lowest byte index affected by the changes.
-    idx_lo: u32,
-    /// Highest byte index affected by the changes.
-    idx_hi: u32,
-    /// The index of the last full-text change in the original change list,
-    /// or null when there is none (in which case every change is applied).
-    last_full_text_index: ?usize,
-};
-
-/// Source bytes excluding the trailing NUL sentinel, matching the text the
-/// line index describes and the view `FeatureContext` gets from `tree.source`.
-fn sourceBytes(self: *const ZigDoc) []const u8 {
-    return self.ast.bytes.items[0 .. self.ast.bytes.items.len - 1];
-}
-
 /// Splices `[lo, hi)` of the source bytes with `text`, keeping the line index
 /// in step. Every in-place edit of the source bytes goes through this function
 /// so the line index cannot drift from the text.
-fn spliceText(self: *ZigDoc, lo: usize, hi: usize, text: []const u8) error{OutOfMemory}!void {
+pub fn spliceText(self: *ZigDoc, lo: usize, hi: usize, text: []const u8) error{OutOfMemory}!void {
     assert(lo <= hi and hi <= self.ast.bytes.items.len - 1);
     try self.line_index.ensureCapacityForUpdate(self.ast.gpa, lo, hi, text);
     try self.ast.bytes.replaceRange(self.ast.gpa, lo, hi - lo, text);
     self.line_index.updateAssumeCapacity(lo, hi, text);
-}
-
-/// Scan the change list from the tail for a full-text change and apply it.
-///
-/// A full-text change either replaces the whole text (a
-/// `text_document_content_change_whole_document` event) or is a partial change
-/// that happens to cover the whole text. Replacements are performed in this
-/// function; the remaining changes are applied by `applyPartialChanges`.
-fn findFullTextChange(
-    self: *ZigDoc,
-    content_changes: []const lsp.types.TextDocument.ContentChangeEvent,
-    encoding: offsets.Encoding,
-    prev_bytes_len: usize,
-) error{OutOfMemory}!FullTextChange {
-    var i: u32 = @intCast(content_changes.len);
-    while (i != 0) {
-        i -= 1;
-        switch (content_changes[i]) {
-            .text_document_content_change_partial => |pcc| {
-                if (pcc.rangeLength) |rl| if (rl != self.ast.bytes.items.len - 1) continue;
-                // sometimes partial masks a whole
-                const loc = self.line_index.rangeToLoc(self.sourceBytes(), pcc.range, encoding);
-                if (loc.start == 0 and loc.end == self.ast.bytes.items.len - 1) {
-                    try self.spliceText(0, self.ast.bytes.items.len - 1, pcc.text);
-                    return .{
-                        .idx_lo = 0,
-                        .idx_hi = @intCast(@max(self.ast.bytes.items.len - 1, prev_bytes_len - 1)),
-                        .last_full_text_index = @intCast(i),
-                    };
-                }
-            },
-            .text_document_content_change_whole_document => |content_change| {
-                try self.spliceText(0, self.ast.bytes.items.len - 1, content_change.text);
-                return .{
-                    .idx_lo = 0,
-                    .idx_hi = @intCast(@max(self.ast.bytes.items.len - 1, prev_bytes_len - 1)),
-                    .last_full_text_index = @intCast(i),
-                };
-            },
-        }
-    }
-    return .{
-        .idx_lo = @intCast(self.ast.bytes.items.len - 1),
-        .idx_hi = 0,
-        .last_full_text_index = null,
-    };
-}
-
-/// Apply the partial changes after the last full-text change to the buffer,
-/// updating `idx_lo`/`idx_hi` to the lowest/highest affected byte offsets.
-fn applyPartialChanges(
-    self: *ZigDoc,
-    changes: []const lsp.types.TextDocument.ContentChangeEvent,
-    encoding: offsets.Encoding,
-    idx_lo: *u32,
-    idx_hi: *u32,
-) error{OutOfMemory}!void {
-    for (changes) |item| {
-        const content_change = item.text_document_content_change_partial;
-
-        const loc = self.line_index.rangeToLoc(self.sourceBytes(), content_change.range, encoding);
-
-        if (loc.start < idx_lo.*) idx_lo.* = @intCast(loc.start);
-        const upper_index: u32 = @intCast(loc.end);
-        if (idx_hi.* < upper_index) idx_hi.* = upper_index;
-
-        try self.spliceText(loc.start, loc.end, content_change.text);
-    }
 }
 
 /// Repair the diagnostics that point at this document.
@@ -820,16 +734,22 @@ pub fn applyContentChanges(
     const tracy_zone = tracy.trace(@src());
     defer tracy_zone.end();
 
-    const prev_bytes_len = self.ast.bytes.items.len;
+    if (content_changes.len == 0) return;
 
-    const full_text_change = try self.findFullTextChange(content_changes, encoding, prev_bytes_len);
-    var idx_lo = full_text_change.idx_lo;
-    var idx_hi = full_text_change.idx_hi;
-
-    // don't even bother applying changes before a full text change
-    const changes = content_changes[if (full_text_change.last_full_text_index) |index| index + 1 else 0..];
-
-    try self.applyPartialChanges(changes, encoding, &idx_lo, &idx_hi);
+    var applied = ChangeApplier.apply(self, content_changes, encoding) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.InternalError => {
+            if (self.ast.bytes.items.len > std.zig.max_src_size) {
+                log.err("change document '{s}' failed: text size ({d}) is above maximum length ({d})", .{
+                    self.uri,
+                    self.ast.bytes.items.len,
+                    std.zig.max_src_size,
+                });
+            }
+            return error.InternalError;
+        },
+    };
+    defer applied.deinit(self.ast.gpa);
 
     assert(self.ast.bytes.items[self.ast.bytes.items.len - 1] == 0);
 
@@ -842,14 +762,15 @@ pub fn applyContentChanges(
         return error.InternalError;
     }
 
-    try self.ast.update(@intCast(prev_bytes_len), idx_lo, idx_hi);
+    self.ast.surgery(applied.edits.items);
 
     self.deinitAstDeps();
 
     self.impl.status = .init(@bitCast(Status{ .lsp_synced = self.isLspSynced() }));
     self.tree = self.ast.toStdAst();
 
-    try self.repairDiagnostics(diagnostics_collection, changes, full_text_change.last_full_text_index);
+    const changes = content_changes[if (applied.last_full_text_index) |index| index + 1 else 0..];
+    try self.repairDiagnostics(diagnostics_collection, changes, applied.last_full_text_index);
 }
 
 /// If this document is also a build.zig (a BldDoc), scan for a `// $ls root_id N`

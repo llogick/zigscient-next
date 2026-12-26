@@ -383,6 +383,425 @@ test "DocumentStore - line index tracks applyContentChanges splices" {
     );
 }
 
+fn expectDocumentErrorMatches(
+    expected: std.zig.Ast.Error,
+    actual: std.zig.Ast.Error,
+) !void {
+    try std.testing.expectEqual(expected.tag, actual.tag);
+    try std.testing.expectEqual(expected.is_note, actual.is_note);
+    try std.testing.expectEqual(expected.token_is_prev, actual.token_is_prev);
+    try std.testing.expectEqual(expected.token, actual.token);
+    switch (expected.tag) {
+        .expected_token => try std.testing.expectEqual(expected.extra.expected_tag, actual.extra.expected_tag),
+        .invalid_byte => try std.testing.expectEqual(expected.extra.offset, actual.extra.offset),
+        else => {},
+    }
+}
+
+/// Parses `handle.tree.source` from scratch and checks that the incrementally
+/// maintained AST, tokens, extra data, errors, and line index all match,
+/// regardless of whether the source parses cleanly.
+fn expectDocumentMatchesFreshTree(handle: *Handle) !void {
+    const allocator = std.testing.allocator;
+    var fresh = try std.zig.Ast.parse(allocator, handle.tree.source, .{});
+    defer fresh.deinit(allocator);
+
+    try std.testing.expectEqualStrings(fresh.source, handle.tree.source);
+    try std.testing.expectEqualSlices(
+        std.zig.Token.Tag,
+        fresh.tokens.items(.tag),
+        handle.tree.tokens.items(.tag),
+    );
+    try std.testing.expectEqualSlices(
+        std.zig.Ast.ByteOffset,
+        fresh.tokens.items(.start),
+        handle.tree.tokens.items(.start),
+    );
+    try std.testing.expectEqualSlices(
+        std.zig.Ast.Node.Tag,
+        fresh.nodes.items(.tag),
+        handle.tree.nodes.items(.tag),
+    );
+    try std.testing.expectEqualSlices(
+        std.zig.Ast.TokenIndex,
+        fresh.nodes.items(.main_token),
+        handle.tree.nodes.items(.main_token),
+    );
+    try std.testing.expectEqualSlices(u32, fresh.extra_data, handle.tree.extra_data);
+    try std.testing.expectEqual(fresh.errors.len, handle.tree.errors.len);
+    for (fresh.errors, handle.tree.errors, 0..) |expected, actual, i| {
+        expectDocumentErrorMatches(expected, actual) catch |err| {
+            std.debug.print("error {d} mismatch: fresh tag={s} token={d}, tree tag={s} token={d}\n", .{
+                i,
+                @tagName(expected.tag),
+                expected.token,
+                @tagName(actual.tag),
+                actual.token,
+            });
+            return err;
+        };
+    }
+
+    var fresh_index = try offsets.LineIndex.build(allocator, handle.tree.source);
+    defer fresh_index.deinit(allocator);
+    try std.testing.expectEqualSlices(u32, fresh_index.line_starts.items, handle.line_index.line_starts.items);
+
+    // The maintained index's conversions must agree with the fresh index at
+    // every line boundary.
+    for (fresh_index.line_starts.items, 0..) |start, line| {
+        const position = handle.line_index.indexToPosition(handle.tree.source, start, .@"utf-8");
+        try std.testing.expectEqual(@as(u32, @intCast(line)), position.line);
+        try std.testing.expectEqual(@as(u32, 0), position.character);
+        try std.testing.expectEqual(
+            @as(usize, start),
+            handle.line_index.positionToIndex(handle.tree.source, position, .@"utf-8"),
+        );
+    }
+}
+
+/// Parses `handle.tree.source` from scratch and checks that the incrementally
+/// maintained AST, tokens, extra data, errors, and line index all match.
+fn expectDocumentMatchesFresh(handle: *Handle) !void {
+    try expectDocumentMatchesFreshTree(handle);
+    try std.testing.expectEqual(@as(usize, 0), handle.tree.errors.len);
+}
+
+test "DocumentStore - bridge merges a change strictly inside earlier inserted text" {
+    const server = try context.createServer(null);
+    defer server.destroy();
+    const store = &server.document_store;
+    const types = ls_kit.lsp.types;
+
+    const uri = "file:///bridge_inside_insert.zig";
+    try store.openLspSyncedDocument(uri, "const x = 1;\n");
+    const handle = store.getHandle(uri) orelse return error.MissingHandle;
+
+    const changes = [_]types.TextDocument.ContentChangeEvent{
+        // Insert "foo" before '1'.
+        .{ .text_document_content_change_partial = .{
+            .range = .{
+                .start = .{ .line = 0, .character = 10 },
+                .end = .{ .line = 0, .character = 10 },
+            },
+            .rangeLength = null,
+            .text = "foo",
+        } },
+        // Replace an interior character of "foo".
+        .{ .text_document_content_change_partial = .{
+            .range = .{
+                .start = .{ .line = 0, .character = 11 },
+                .end = .{ .line = 0, .character = 12 },
+            },
+            .rangeLength = 1,
+            .text = "OO",
+        } },
+        // Insert between the two replacement characters: still inside the
+        // merged edit's inserted span.
+        .{ .text_document_content_change_partial = .{
+            .range = .{
+                .start = .{ .line = 0, .character = 12 },
+                .end = .{ .line = 0, .character = 12 },
+            },
+            .rangeLength = null,
+            .text = "Z",
+        } },
+    };
+    try handle.applyContentChanges(&changes, .@"utf-8", &server.diagnostics_collection);
+
+    try std.testing.expectEqualStrings("const x = fOZOo1;\n", handle.tree.source);
+    try expectDocumentMatchesFresh(handle);
+}
+
+test "DocumentStore - bridge merges a range spanning an earlier edit" {
+    const server = try context.createServer(null);
+    defer server.destroy();
+    const store = &server.document_store;
+    const types = ls_kit.lsp.types;
+
+    const uri = "file:///bridge_span_edit.zig";
+    try store.openLspSyncedDocument(uri, "const abc = 1;\n");
+    const handle = store.getHandle(uri) orelse return error.MissingHandle;
+
+    const changes = [_]types.TextDocument.ContentChangeEvent{
+        // "bc" -> "B", shrinking the line by one.
+        .{ .text_document_content_change_partial = .{
+            .range = .{
+                .start = .{ .line = 0, .character = 7 },
+                .end = .{ .line = 0, .character = 9 },
+            },
+            .rangeLength = 2,
+            .text = "B",
+        } },
+        // Replace "B = 1" in the post-first-change state: spans the earlier
+        // edit and its unchanged surroundings.
+        .{ .text_document_content_change_partial = .{
+            .range = .{
+                .start = .{ .line = 0, .character = 7 },
+                .end = .{ .line = 0, .character = 12 },
+            },
+            .rangeLength = 5,
+            .text = "Z",
+        } },
+    };
+    try handle.applyContentChanges(&changes, .@"utf-8", &server.diagnostics_collection);
+
+    try std.testing.expectEqualStrings("const aZ;\n", handle.tree.source);
+    try expectDocumentMatchesFresh(handle);
+}
+
+test "DocumentStore - bridge keeps out-of-order edits in original-frame order" {
+    const server = try context.createServer(null);
+    defer server.destroy();
+    const store = &server.document_store;
+    const types = ls_kit.lsp.types;
+
+    const uri = "file:///bridge_out_of_order.zig";
+    try store.openLspSyncedDocument(uri, "const a = 1;\nconst b = 2;\n");
+    const handle = store.getHandle(uri) orelse return error.MissingHandle;
+
+    const changes = [_]types.TextDocument.ContentChangeEvent{
+        // Later line first, growing by three bytes.
+        .{ .text_document_content_change_partial = .{
+            .range = .{
+                .start = .{ .line = 1, .character = 10 },
+                .end = .{ .line = 1, .character = 11 },
+            },
+            .rangeLength = 1,
+            .text = "2222",
+        } },
+        // Earlier line second, growing by one byte.
+        .{ .text_document_content_change_partial = .{
+            .range = .{
+                .start = .{ .line = 0, .character = 10 },
+                .end = .{ .line = 0, .character = 11 },
+            },
+            .rangeLength = 1,
+            .text = "11",
+        } },
+    };
+    try handle.applyContentChanges(&changes, .@"utf-8", &server.diagnostics_collection);
+
+    try std.testing.expectEqualStrings("const a = 11;\nconst b = 2222;\n", handle.tree.source);
+    try expectDocumentMatchesFresh(handle);
+}
+
+test "DocumentStore - bridge merges a change spanning two earlier edits" {
+    const server = try context.createServer(null);
+    defer server.destroy();
+    const store = &server.document_store;
+    const types = ls_kit.lsp.types;
+
+    const uri = "file:///bridge_span_two.zig";
+    try store.openLspSyncedDocument(uri, "const a = 1;\nconst b = 2;\n");
+    const handle = store.getHandle(uri) orelse return error.MissingHandle;
+
+    const changes = [_]types.TextDocument.ContentChangeEvent{
+        .{ .text_document_content_change_partial = .{
+            .range = .{
+                .start = .{ .line = 0, .character = 10 },
+                .end = .{ .line = 0, .character = 11 },
+            },
+            .rangeLength = 1,
+            .text = "10",
+        } },
+        .{ .text_document_content_change_partial = .{
+            .range = .{
+                .start = .{ .line = 1, .character = 10 },
+                .end = .{ .line = 1, .character = 11 },
+            },
+            .rangeLength = 1,
+            .text = "20",
+        } },
+        // Covers both earlier edits and the unchanged text between them.
+        .{ .text_document_content_change_partial = .{
+            .range = .{
+                .start = .{ .line = 0, .character = 10 },
+                .end = .{ .line = 1, .character = 12 },
+            },
+            .rangeLength = null,
+            .text = "Q",
+        } },
+    };
+    try handle.applyContentChanges(&changes, .@"utf-8", &server.diagnostics_collection);
+
+    try std.testing.expectEqualStrings("const a = Q;\n", handle.tree.source);
+    try expectDocumentMatchesFresh(handle);
+}
+
+test "DocumentStore - bridge handles whole-document and whole-range changes" {
+    const server = try context.createServer(null);
+    defer server.destroy();
+    const store = &server.document_store;
+    const types = ls_kit.lsp.types;
+
+    const uri = "file:///bridge_whole_document.zig";
+    try store.openLspSyncedDocument(uri, "const a = 1;\n");
+    const handle = store.getHandle(uri) orelse return error.MissingHandle;
+
+    // A trailing whole-document change makes the earlier change irrelevant.
+    const whole_changes = [_]types.TextDocument.ContentChangeEvent{
+        .{ .text_document_content_change_partial = .{
+            .range = .{
+                .start = .{ .line = 0, .character = 10 },
+                .end = .{ .line = 0, .character = 11 },
+            },
+            .rangeLength = 1,
+            .text = "2",
+        } },
+        .{ .text_document_content_change_whole_document = .{
+            .text = "const b = 3;\n",
+        } },
+        .{ .text_document_content_change_partial = .{
+            .range = .{
+                .start = .{ .line = 0, .character = 10 },
+                .end = .{ .line = 0, .character = 11 },
+            },
+            .rangeLength = 1,
+            .text = "33",
+        } },
+    };
+    try handle.applyContentChanges(&whole_changes, .@"utf-8", &server.diagnostics_collection);
+    try std.testing.expectEqualStrings("const b = 33;\n", handle.tree.source);
+    try expectDocumentMatchesFresh(handle);
+
+    // A partial range covering the whole buffer acts as a whole replacement.
+    const partial_whole_changes = [_]types.TextDocument.ContentChangeEvent{
+        .{ .text_document_content_change_partial = .{
+            .range = .{
+                .start = .{ .line = 0, .character = 0 },
+                .end = .{ .line = 1, .character = 0 },
+            },
+            .rangeLength = null,
+            .text = "const d = 5;\n",
+        } },
+        .{ .text_document_content_change_partial = .{
+            .range = .{
+                .start = .{ .line = 0, .character = 10 },
+                .end = .{ .line = 0, .character = 11 },
+            },
+            .rangeLength = 1,
+            .text = "55",
+        } },
+    };
+    try handle.applyContentChanges(&partial_whole_changes, .@"utf-8", &server.diagnostics_collection);
+    try std.testing.expectEqualStrings("const d = 55;\n", handle.tree.source);
+    try expectDocumentMatchesFresh(handle);
+}
+
+const BridgeFuzzSpan = struct {
+    lo: usize,
+    hi: usize,
+};
+
+fn bridgeFuzzPosition(source: []const u8, offset: usize) ls_kit.lsp.types.Position {
+    var line: u32 = 0;
+    var line_start: usize = 0;
+    for (source[0..offset], 0..) |c, i| {
+        if (c == '\n') {
+            line += 1;
+            line_start = i + 1;
+        }
+    }
+    return .{ .line = line, .character = @intCast(offset - line_start) };
+}
+
+fn bridgeFuzzText(rand: std.Random, buf: []u8) []const u8 {
+    const alphabet = "abcXYZ0123 \n\r\t;=(){}.,\"'_";
+    const len = rand.uintLessThan(usize, buf.len + 1);
+    for (buf[0..len]) |*c| c.* = alphabet[rand.uintLessThan(usize, alphabet.len)];
+    return buf[0..len];
+}
+
+fn bridgeFuzzSpan(rand: std.Random, source: []const u8, prev_insert: ?BridgeFuzzSpan) BridgeFuzzSpan {
+    const len = source.len;
+    if (prev_insert) |span| {
+        if (span.hi > span.lo and rand.uintLessThan(u8, 4) == 0) {
+            const a = span.lo + rand.uintLessThan(usize, span.hi - span.lo + 1);
+            const b = span.lo + rand.uintLessThan(usize, span.hi - span.lo + 1);
+            return .{ .lo = @min(a, b), .hi = @max(a, b) };
+        }
+    }
+    var lo = rand.uintLessThan(usize, len + 1);
+    var hi = rand.uintLessThan(usize, len + 1);
+    if (rand.uintLessThan(u8, 4) == 0) hi = @min(len, lo + rand.uintLessThan(usize, 5));
+    if (rand.uintLessThan(u8, 8) == 0) lo = 0;
+    if (rand.uintLessThan(u8, 8) == 0) hi = len;
+    if (lo > hi) std.mem.swap(usize, &lo, &hi);
+    if (rand.uintLessThan(u8, 5) == 0 and len > 0) {
+        // Snap to line boundaries to exercise multi-line spans.
+        while (lo > 0 and source[lo - 1] != '\n') lo -= 1;
+        while (hi < len and source[hi] != '\n') hi += 1;
+        if (hi < len and rand.uintLessThan(u8, 2) == 0) hi += 1;
+    }
+    return .{ .lo = lo, .hi = hi };
+}
+
+test "DocumentStore - bridge differential fuzz matches fresh document and line index" {
+    const server = try context.createServer(null);
+    defer server.destroy();
+    const store = &server.document_store;
+    const types = ls_kit.lsp.types;
+    const allocator = std.testing.allocator;
+
+    const initial = "const a = 1;\nconst b = 2;\n// comment\nfn foo(x: u32) u32 {\n    return x + 1;\n}\n";
+    const uri = "file:///bridge_fuzz.zig";
+    try store.openLspSyncedDocument(uri, initial);
+    const handle = store.getHandle(uri) orelse return error.MissingHandle;
+
+    var shadow: std.ArrayList(u8) = .empty;
+    defer shadow.deinit(allocator);
+    try shadow.appendSlice(allocator, initial);
+
+    var prng = std.Random.DefaultPrng.init(0x51d6e0b8f2a4c791);
+    const rand = prng.random();
+
+    const max_changes = 8;
+    const max_text = 24;
+    for (0..150) |_| {
+        var changes: [max_changes]types.TextDocument.ContentChangeEvent = undefined;
+        var texts: [max_changes][max_text]u8 = undefined;
+        const batch_len = 1 + rand.uintLessThan(usize, max_changes);
+        var prev_insert: ?BridgeFuzzSpan = null;
+
+        for (0..batch_len) |ci| {
+            const text = bridgeFuzzText(rand, &texts[ci]);
+            // Bound document growth: a batch on a grown buffer starts with a
+            // partial-range replacement covering the whole buffer.
+            const shrink = shadow.items.len > 512 and ci == 0;
+            const whole_document = !shrink and rand.uintLessThan(u8, 24) == 0;
+            const whole_range = shrink or (!whole_document and rand.uintLessThan(u8, 24) == 0);
+            if (whole_document) {
+                changes[ci] = .{ .text_document_content_change_whole_document = .{
+                    .text = text,
+                } };
+                shadow.clearRetainingCapacity();
+                try shadow.appendSlice(allocator, text);
+                prev_insert = if (text.len > 0) .{ .lo = 0, .hi = text.len } else null;
+                continue;
+            }
+
+            const span: BridgeFuzzSpan = if (whole_range)
+                .{ .lo = 0, .hi = shadow.items.len }
+            else
+                bridgeFuzzSpan(rand, shadow.items, prev_insert);
+            changes[ci] = .{ .text_document_content_change_partial = .{
+                .range = .{
+                    .start = bridgeFuzzPosition(shadow.items, span.lo),
+                    .end = bridgeFuzzPosition(shadow.items, span.hi),
+                },
+                .rangeLength = null,
+                .text = text,
+            } };
+            try shadow.replaceRange(allocator, span.lo, span.hi - span.lo, text);
+            prev_insert = if (text.len > 0) .{ .lo = span.lo, .hi = span.lo + text.len } else null;
+        }
+
+        try handle.applyContentChanges(changes[0..batch_len], .@"utf-8", &server.diagnostics_collection);
+        try std.testing.expectEqualStrings(shadow.items, handle.tree.source);
+        try expectDocumentMatchesFreshTree(handle);
+    }
+}
+
 test "DocumentStore - refresh never creates a handle for an absent or removed file" {
     const server = try context.createServer(null);
     defer server.destroy();
