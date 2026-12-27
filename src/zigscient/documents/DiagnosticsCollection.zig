@@ -114,18 +114,6 @@ pub fn pushSingleDocumentDiagnostics(
     }
 }
 
-pub fn clearDiagnosticsTagForHandle(
-    collection: *DiagnosticsCollection,
-    tag: Tag,
-    document_uri: []const u8,
-) void {
-    var tag_set = collection.tag_set.getPtr(tag) orelse return;
-    var entry = tag_set.diagnostics_set.fetchSwapRemove(document_uri) orelse return;
-    entry.value.arena.promote(collection.allocator).deinit();
-    entry.value.error_bundle.deinit(collection.allocator);
-    collection.allocator.free(entry.key);
-}
-
 pub fn pushErrorBundle(
     collection: *DiagnosticsCollection,
     /// All changes will affect diagnostics with the same tag.
@@ -358,6 +346,18 @@ pub fn collectNotVisibleErrMessages(
     };
 }
 
+pub fn clearDiagnosticsTagForHandle(
+    collection: *DiagnosticsCollection,
+    tag: Tag,
+    document_uri: []const u8,
+) void {
+    var tag_set = collection.tag_set.getPtr(tag) orelse return;
+    var entry = tag_set.diagnostics_set.fetchSwapRemove(document_uri) orelse return;
+    entry.value.arena.promote(collection.allocator).deinit();
+    entry.value.error_bundle.deinit(collection.allocator);
+    collection.allocator.free(entry.key);
+}
+
 pub fn clearErrorBundle(collection: *DiagnosticsCollection, tag: Tag) void {
     const tracy_zone = tracy.trace(@src());
     defer tracy_zone.end();
@@ -486,7 +486,7 @@ fn collectLspDiagnosticsForDocument(
         if (entry.diagnostics_set.get(document_uri)) |per_document| {
             try diagnostics.appendSlice(arena, per_document.diagnostics);
 
-            try convertErrorBundleToLSPDiangostics(
+            try convertErrorBundleToLSPDiagnostics(
                 per_document.error_bundle,
                 null,
                 document_uri,
@@ -497,7 +497,7 @@ fn collectLspDiagnosticsForDocument(
             );
         }
 
-        try convertErrorBundleToLSPDiangostics(
+        try convertErrorBundleToLSPDiagnostics(
             entry.error_bundle,
             entry.error_bundle_src_base_path,
             document_uri,
@@ -511,7 +511,7 @@ fn collectLspDiagnosticsForDocument(
 
 pub const collectLspDiagnosticsForDocumentTesting = if (hooks_mod.enabled) collectLspDiagnosticsForDocument else {};
 
-fn convertErrorBundleToLSPDiangostics(
+fn convertErrorBundleToLSPDiagnostics(
     eb: std.zig.ErrorBundle,
     error_bundle_src_base_path: ?[]const u8,
     document_uri: []const u8,

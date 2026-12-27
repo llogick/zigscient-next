@@ -789,6 +789,22 @@ fn repairDiagnostics(
     }
 }
 
+fn setExtra(wip: *const std.zig.ErrorBundle, index: usize, extra: anytype) void {
+    const extra_info = @typeInfo(@TypeOf(extra)).@"struct";
+    const field_names = extra_info.field_names;
+    const field_types = extra_info.field_types;
+    var i = index;
+    inline for (field_names, field_types) |field_name, field_type| {
+        @constCast(wip.extra)[i] = switch (field_type) {
+            u32 => @field(extra, field_name),
+            std.zig.ErrorBundle.MessageIndex => @backingInt(@field(extra, field_name)),
+            std.zig.ErrorBundle.SourceLocationIndex => @backingInt(@field(extra, field_name)),
+            else => @compileError("bad field type"),
+        };
+        i += 1;
+    }
+}
+
 /// Apply a set of text content changes to the document and re-parse it.
 pub fn applyContentChanges(
     self: *ZigDoc,
@@ -923,20 +939,4 @@ fn sendRootIdNotification(ds: *DocumentStore, config: *BldDoc.Configuration, zig
     // The pre-formatted message goes in as an argument, not the fmt string:
     // compile-step names may contain `%`.
     ds.showMessageToClient(.Info, "{s}", .{message});
-}
-
-fn setExtra(wip: *const std.zig.ErrorBundle, index: usize, extra: anytype) void {
-    const extra_info = @typeInfo(@TypeOf(extra)).@"struct";
-    const field_names = extra_info.field_names;
-    const field_types = extra_info.field_types;
-    var i = index;
-    inline for (field_names, field_types) |field_name, field_type| {
-        @constCast(wip.extra)[i] = switch (field_type) {
-            u32 => @field(extra, field_name),
-            std.zig.ErrorBundle.MessageIndex => @backingInt(@field(extra, field_name)),
-            std.zig.ErrorBundle.SourceLocationIndex => @backingInt(@field(extra, field_name)),
-            else => @compileError("bad field type"),
-        };
-        i += 1;
-    }
 }

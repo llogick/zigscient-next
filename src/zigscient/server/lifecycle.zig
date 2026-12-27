@@ -321,6 +321,49 @@ pub fn handleConfiguration(server: *Server, json: std.json.Value) error{ Cancele
     try server.resolveAndApply();
 }
 
+pub fn didChangeConfigurationHandler(server: *Server, arena: std.mem.Allocator, notification: types.workspace.configuration.did_change.Params) Error!void {
+    configuration_log.debug("change received (in_flight={}, pending={})", .{
+        server.config_request_in_flight, server.config_request_pending,
+    });
+
+    const changed_settings = switch (notification.settings) {
+        .null => {
+            if (server.client_capabilities.supports_configuration and
+                server.client_capabilities.supports_workspace_did_change_configuration_dynamic_registration)
+            {
+                // The client has informed us that the settings have changed.
+                // The will request them with `workspace/configuration`.
+                try requestConfiguration(server, .did_change_configuration);
+            }
+            return;
+        },
+        .object => |object| blk: {
+            if (server.client_capabilities.supports_configuration and
+                server.client_capabilities.supports_workspace_did_change_configuration_dynamic_registration)
+            {
+                configuration_log.debug("ignoring 'workspace/didChangeConfiguration' notification in favor of 'workspace/configuration'", .{});
+                try requestConfiguration(server, .did_change_configuration);
+                return;
+            }
+            break :blk object.get("zls") orelse notification.settings;
+        },
+        else => notification.settings, // We will definitely fail to parse this
+    };
+
+    const new_settings = std.json.parseFromValueLeaky(
+        settings_helpers.UnresolvedSettings,
+        arena,
+        changed_settings,
+        .{ .ignore_unknown_fields = true },
+    ) catch |err| {
+        configuration_log.err("failed to parse 'workspace/didChangeConfiguration' response: {}", .{err});
+        return error.ParseError;
+    };
+
+    try server.settings_manager.setSettings(.lsp_configuration, &new_settings);
+    try server.resolveAndApply();
+}
+
 pub fn addWorkspace(
     server: *Server,
     uri: types.URI,
@@ -421,47 +464,4 @@ pub fn didChangeWorkspaceFoldersHandler(server: *Server, arena: std.mem.Allocato
     }
 
     if (first_error) |err| return err;
-}
-
-pub fn didChangeConfigurationHandler(server: *Server, arena: std.mem.Allocator, notification: types.workspace.configuration.did_change.Params) Error!void {
-    configuration_log.debug("change received (in_flight={}, pending={})", .{
-        server.config_request_in_flight, server.config_request_pending,
-    });
-
-    const changed_settings = switch (notification.settings) {
-        .null => {
-            if (server.client_capabilities.supports_configuration and
-                server.client_capabilities.supports_workspace_did_change_configuration_dynamic_registration)
-            {
-                // The client has informed us that the settings have changed.
-                // The will request them with `workspace/configuration`.
-                try requestConfiguration(server, .did_change_configuration);
-            }
-            return;
-        },
-        .object => |object| blk: {
-            if (server.client_capabilities.supports_configuration and
-                server.client_capabilities.supports_workspace_did_change_configuration_dynamic_registration)
-            {
-                configuration_log.debug("ignoring 'workspace/didChangeConfiguration' notification in favor of 'workspace/configuration'", .{});
-                try requestConfiguration(server, .did_change_configuration);
-                return;
-            }
-            break :blk object.get("zls") orelse notification.settings;
-        },
-        else => notification.settings, // We will definitely fail to parse this
-    };
-
-    const new_settings = std.json.parseFromValueLeaky(
-        settings_helpers.UnresolvedSettings,
-        arena,
-        changed_settings,
-        .{ .ignore_unknown_fields = true },
-    ) catch |err| {
-        configuration_log.err("failed to parse 'workspace/didChangeConfiguration' response: {}", .{err});
-        return error.ParseError;
-    };
-
-    try server.settings_manager.setSettings(.lsp_configuration, &new_settings);
-    try server.resolveAndApply();
 }
