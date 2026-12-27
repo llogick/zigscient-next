@@ -280,7 +280,7 @@ test "DocumentStore - refresh replaces non-synced source, AST, and mtime in plac
     // Populate the AST-derived caches so the refresh must clear and destroy
     // them along with the old tree (leak-checked by testing.allocator).
     _ = try handle.getDocumentScope();
-    _ = try handle.getZir();
+    _ = try handle.getZir(null);
     try std.testing.expectEqual(@as(usize, 1), (try handle.getImportUris()).len);
 
     try dir.writeFile("refresh.zig", new_source);
@@ -1019,6 +1019,65 @@ test "DocumentStore - didOpen during a lazy load wins for owner and waiters" {
     try std.testing.expect(opened_handle.isLspSynced());
     try std.testing.expectEqualStrings(buffer, opened_handle.tree.source);
     try std.testing.expectEqual(@as(usize, 0), store.loads.count());
+}
+
+fn getZirTask(doc: *Handle) error{ Canceled, OutOfMemory }!std.zig.Zir {
+    return doc.getZir(null);
+}
+
+fn getZirCancelTask(doc: *Handle, token: *const ls_kit.cancel.Token) error{ Canceled, OutOfMemory }!std.zig.Zir {
+    return doc.getZir(token);
+}
+
+test "ZigDoc - cancelled getZir waiter returns Canceled while creator publishes" {
+    const server = try context.createServer(null);
+    defer server.destroy();
+    const store = &server.document_store;
+    const io = std.testing.io;
+    const allocator = std.testing.allocator;
+
+    var dir: TempDir = try .init(allocator);
+    defer dir.deinit(allocator);
+    const uri = try dir.uriFor(allocator, "lazy_bail.zig");
+    defer allocator.free(uri);
+    try dir.writeFile("lazy_bail.zig",
+        \\pub const x: u8 = 1 + 2;
+        \\pub const y: u8 = x * 3;
+        \\
+    );
+
+    const handle = (try store.getOrLoadHandle(uri)) orelse return error.MissingHandle;
+    var create_started: std.Io.Event = .unset;
+    var create_gate: std.Io.Event = .unset;
+    handle.test_hooks.create_started = &create_started;
+    handle.test_hooks.create_gate = &create_gate;
+
+    // The creator enters AstCheck and is held at the gate, before publishing.
+    var creator = io.concurrent(getZirTask, .{handle}) catch |err| switch (err) {
+        error.ConcurrencyUnavailable => return error.SkipZigTest,
+    };
+    defer if (creator.cancel(io)) |_| {} else |_| {};
+    try create_started.wait(io);
+
+    var token: ls_kit.cancel.Token = .{ .id = .{ .number = 700 }, .method = "test/getZir" };
+    var waiter = io.concurrent(getZirCancelTask, .{ handle, &token }) catch |err| switch (err) {
+        error.ConcurrencyUnavailable => return error.SkipZigTest,
+    };
+    defer if (waiter.cancel(io)) |_| {} else |_| {};
+
+    token.cancelled.store(true, .release);
+    // Let the creator finish regardless: the cancelled waiter must still get
+    // Canceled (it checks the token before the data), never the published Zir.
+    create_gate.set(io);
+
+    try std.testing.expectError(error.Canceled, waiter.await(io));
+
+    // The creator is unaffected and publishes a non-empty result ...
+    const zir = try creator.await(io);
+    try std.testing.expect(zir.instructions.len > 0);
+    // ... which subsequent callers get from the cache.
+    const zir2 = try handle.getZir(null);
+    try std.testing.expectEqual(zir.instructions.len, zir2.instructions.len);
 }
 
 fn loadBuildFileTask(store: *DocumentStore, uri: []const u8) error{ Canceled, OutOfMemory }!*ls_kit.BldDoc {

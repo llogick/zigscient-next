@@ -407,7 +407,7 @@ pub fn getAstCheckDiagnostics(ctx: FeatureContext, handle: *DocumentStore.Handle
 
     switch (handle.tree.mode) {
         .zig => {
-            const zir = try handle.getZir();
+            const zir = try handle.getZir(ctx.cancel_token);
             if (!zir.hasCompileErrors()) return .empty;
 
             var eb: std.zig.ErrorBundle.Wip = try .init(ctx.allocator);
@@ -416,7 +416,7 @@ pub fn getAstCheckDiagnostics(ctx: FeatureContext, handle: *DocumentStore.Handle
             return try eb.toOwnedBundle("");
         },
         .zon => {
-            const zoir = try handle.getZoir();
+            const zoir = try handle.getZoir(ctx.cancel_token);
             if (!zoir.hasCompileErrors()) return .empty;
 
             var eb: std.zig.ErrorBundle.Wip = try .init(ctx.allocator);

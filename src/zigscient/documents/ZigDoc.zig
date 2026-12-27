@@ -20,6 +20,7 @@ const logkv = @import("../util/logkv.zig");
 const DocumentScope = @import("../analysis/DocumentScope.zig");
 const DiagnosticsCollection = @import("DiagnosticsCollection.zig");
 const offsets = @import("../util/offsets.zig");
+const cancel = @import("../server/cancel.zig");
 
 const Ast = std.zig.Ast;
 const ZigDoc = @This();
@@ -203,6 +204,15 @@ mtime: std.Io.Timestamp = .{ .nanoseconds = 0 },
 
 /// Cached computed data (guarded by `computed_data.lock`).
 computed_data: ComputedData = .{},
+
+/// Test-only sync hooks for `getLazy` (pattern: `DocumentStore.test_hooks`);
+/// both null in production. `create_started` fires when the creator has
+/// released the lock and is about to compute; `create_gate`, when set, holds
+/// it there until the test releases it.
+test_hooks: struct {
+    create_started: ?*std.Io.Event = null,
+    create_gate: ?*std.Io.Event = null,
+} = .{},
 
 /// private field
 impl: struct {
@@ -403,7 +413,7 @@ pub fn getImportUris(self: *ZigDoc) error{OutOfMemory}![]const Uri {
 /// Get the document scope of this document (lazily computed).
 pub fn getDocumentScope(self: *ZigDoc) error{OutOfMemory}!DocumentScope {
     if (self.getStatus().has_document_scope) return self.impl.document_scope;
-    return try self.getLazy(DocumentScope, "document_scope", struct {
+    return self.getLazy(DocumentScope, "document_scope", null, struct {
         fn create(zig_doc: *ZigDoc, allocator: std.mem.Allocator) error{OutOfMemory}!DocumentScope {
             var document_scope: DocumentScope = try .init(allocator, &zig_doc.tree);
             errdefer document_scope.deinit(allocator);
@@ -415,7 +425,11 @@ pub fn getDocumentScope(self: *ZigDoc) error{OutOfMemory}!DocumentScope {
 
             return document_scope;
         }
-    });
+    }) catch |err| switch (err) {
+        // No token was passed: only the test-hook wait can cancel.
+        error.Canceled => unreachable,
+        error.OutOfMemory => |e| return e,
+    };
 }
 
 /// Asserts that `getDocumentScope` has been previously called on `zig_doc`.
@@ -427,22 +441,24 @@ pub fn getDocumentScopeCached(self: *ZigDoc) DocumentScope {
 }
 
 /// Get the Zir of this (.zig) document. Asserts the document is a .zig file.
-pub fn getZir(self: *ZigDoc) error{OutOfMemory}!std.zig.Zir {
+/// A cancelled `cancel_token` aborts a waiter with `error.Canceled` (the
+/// computation continues for its owner); the creator always runs to completion.
+pub fn getZir(self: *ZigDoc, cancel_token: ?*const cancel.Token) error{ Canceled, OutOfMemory }!std.zig.Zir {
     assert(self.tree.mode == .zig);
-    const zir_or_zoir = try self.getZirOrZoir();
+    const zir_or_zoir = try self.getZirOrZoir(cancel_token);
     return zir_or_zoir.zig;
 }
 
 /// Get the Zoir of this (.zon) document. Asserts the document is a .zon file.
-pub fn getZoir(self: *ZigDoc) error{OutOfMemory}!std.zig.Zoir {
+pub fn getZoir(self: *ZigDoc, cancel_token: ?*const cancel.Token) error{ Canceled, OutOfMemory }!std.zig.Zoir {
     assert(self.tree.mode == .zon);
-    const zir_or_zoir = try self.getZirOrZoir();
+    const zir_or_zoir = try self.getZirOrZoir(cancel_token);
     return zir_or_zoir.zon;
 }
 
-fn getZirOrZoir(self: *ZigDoc) error{OutOfMemory}!ZirOrZoir {
+fn getZirOrZoir(self: *ZigDoc, cancel_token: ?*const cancel.Token) error{ Canceled, OutOfMemory }!ZirOrZoir {
     if (self.getStatus().has_zzoiir) return self.impl.zzoiir;
-    return try self.getLazy(ZirOrZoir, "zzoiir", struct {
+    return try self.getLazy(ZirOrZoir, "zzoiir", cancel_token, struct {
         fn create(zig_doc: *ZigDoc, allocator: std.mem.Allocator) error{OutOfMemory}!ZirOrZoir {
             switch (zig_doc.tree.mode) {
                 .zig => {
@@ -574,18 +590,28 @@ fn getAssociatedBuildFileResolution(self: *ZigDoc, document_store: *DocumentStor
 /// Assumes that `name` is the field in `impl` holding the result, and that `T`
 /// matches the type of that field. The Status bits `has_<name>` and
 /// `has_<name>_lock` in `Status` are used to coordinate between threads.
+///
+/// The creator computes *without* holding `impl.lock`, so waiters can poll;
+/// when `cancel_token` is given, a cancelled waiter returns `error.Canceled`
+/// and leaves the computation to its owner — the waiter never touches the lock
+/// bit or the data field. A creator whose computation fails releases the lock
+/// bit (without publishing) so the next caller retries; only a successful
+/// creator publishes.
 fn getLazy(
     self: *ZigDoc,
     comptime T: type,
     comptime name: []const u8,
+    cancel_token: ?*const cancel.Token,
     comptime Context: type,
-) error{OutOfMemory}!T {
+) error{ Canceled, OutOfMemory }!T {
     @branchHint(.cold);
     const tracy_zone = tracy.traceNamed(@src(), "getLazy(" ++ name ++ ")");
     defer tracy_zone.end();
 
     const has_data_field_name = "has_" ++ name;
     const has_lock_field_name = "has_" ++ name ++ "_lock";
+    const data_bit = @bitOffsetOf(Status, has_data_field_name);
+    const lock_bit = @bitOffsetOf(Status, has_lock_field_name);
 
     const io = self.impl.store.io;
 
@@ -593,24 +619,63 @@ fn getLazy(
     defer self.impl.lock.unlock(io);
 
     while (true) {
+        if (cancel_token) |token| {
+            if (token.isCancelled()) return error.Canceled;
+        }
+
         const status = self.getStatus();
         if (@field(status, has_data_field_name)) break;
         if (@field(status, has_lock_field_name) or
-            self.impl.status.bitSet(@bitOffsetOf(Status, has_lock_field_name), .release) != 0)
+            self.impl.status.bitSet(lock_bit, .release) != 0)
         {
             // another thread is currently computing the data
+            if (cancel_token != null) {
+                // Poll so a cancelled request can bail while the creator runs;
+                // the loop re-checks data/lock/token on every wake.
+                self.impl.lazy_condition.waitTimeout(
+                    io,
+                    &self.impl.lock,
+                    .{ .duration = .{ .clock = .awake, .raw = .fromMilliseconds(10) } },
+                ) catch |err| switch (err) {
+                    error.Timeout => {},
+                    // io-level cancel: re-check data/lock/token and retry
+                    error.Canceled => {},
+                };
+                continue;
+            }
             self.impl.lazy_condition.waitUncancelable(io, &self.impl.lock);
             continue;
         }
 
-        @field(self.impl, name) = try Context.create(self, self.impl.store.allocator);
-        errdefer comptime unreachable;
+        // We are the creator: release the lock while computing so waiters can
+        // poll (and cancelled ones can leave).
+        self.impl.lock.unlock(io);
+        if (self.test_hooks.create_started) |e| e.set(io);
+        if (self.test_hooks.create_gate) |e| {
+            e.wait(io) catch |err| {
+                self.impl.lock.lockUncancelable(io);
+                _ = self.impl.status.bitReset(lock_bit, .release);
+                self.impl.lazy_condition.broadcast(io);
+                return err;
+            };
+        }
+        const result = Context.create(self, self.impl.store.allocator);
+        self.impl.lock.lockUncancelable(io);
 
-        const old_has_data = self.impl.status.bitSet(@bitOffsetOf(Status, has_data_field_name), .release);
-        assert(old_has_data == 0); // race condition
+        if (result) |value| {
+            @field(self.impl, name) = value;
 
-        // wake up waiters
-        self.impl.lazy_condition.broadcast(io);
+            const old_has_data = self.impl.status.bitSet(data_bit, .release);
+            assert(old_has_data == 0); // race condition
+
+            // wake up waiters
+            self.impl.lazy_condition.broadcast(io);
+        } else |err| {
+            // computation failed: publish nothing, let the next caller retry
+            _ = self.impl.status.bitReset(lock_bit, .release);
+            self.impl.lazy_condition.broadcast(io);
+            return err;
+        }
     }
     return @field(self.impl, name);
 }
