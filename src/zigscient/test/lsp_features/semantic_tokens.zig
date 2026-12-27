@@ -2225,3 +2225,54 @@ fn testSemanticTokensOptions(
         return error.UnexpectedToken;
     }
 }
+
+test "semantic tokens - cancelled token exits before walking" {
+    var ctx: Context = try .init();
+    defer ctx.deinit();
+
+    const uri = try ctx.addDocument(.{
+        .source =
+        \\const S = struct {
+        \\    fn f(self: *S) void {
+        \\        if (self) {
+        \\            _ = 1;
+        \\        }
+        \\    }
+        \\};
+        ,
+    });
+    const handle = ctx.server.document_store.getHandle(uri).?;
+
+    var asta = ctx.server.initAsta(ctx.arena.allocator(), handle);
+    defer asta.deinit();
+
+    // Non-vacuous baseline: the same source produces tokens when not cancelled.
+    const full = try ls_kit.semantic_tokens.writeSemanticTokens(
+        ctx.arena.allocator(),
+        &asta,
+        handle,
+        null,
+        null,
+        ctx.server.offset_encoding,
+        false,
+        false,
+    );
+    try std.testing.expect(full.data.len > 0);
+
+    // Cancelled before the walk: the per-node token check must exit with an
+    // empty result (the verdict layer then answers RequestCancelled).
+    // Removing the checkpoint makes this return `full`.
+    var token: ls_kit.cancel.Token = .{ .id = .{ .number = 1 }, .method = "textDocument/semanticTokens/full" };
+    token.cancelled.store(true, .release);
+    const cancelled = try ls_kit.semantic_tokens.writeSemanticTokens(
+        ctx.arena.allocator(),
+        &asta,
+        handle,
+        &token,
+        null,
+        ctx.server.offset_encoding,
+        false,
+        false,
+    );
+    try std.testing.expectEqual(@as(usize, 0), cancelled.data.len);
+}

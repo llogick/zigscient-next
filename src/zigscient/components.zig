@@ -15,6 +15,7 @@ pub const WorkspaceStore = @import("server/WorkspaceStore.zig");
 pub const Progress = @import("server/Progress.zig");
 pub const ClientChannel = @import("server/ClientChannel.zig");
 pub const capabilities = @import("server/capabilities.zig");
+pub const cancel = @import("server/cancel.zig");
 pub const FeatureContext = @import("features/FeatureContext.zig");
 pub const documents = @import("server/documents.zig");
 pub const lifecycle = @import("server/lifecycle.zig");

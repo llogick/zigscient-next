@@ -12,6 +12,7 @@ const DocumentStore = @import("../documents/DocumentStore.zig");
 const Asta = @import("../analysis/Asta.zig");
 const ast = @import("../analysis/ast.zig");
 const types = @import("lsp").types;
+const cancel = @import("../server/cancel.zig");
 
 pub const TokenType = enum(u32) {
     namespace,
@@ -95,6 +96,7 @@ const Builder = struct {
     overlappingTokenSupport: bool,
     /// Only emit tokens for the given source range.
     loc: ?offsets.Loc,
+    cancel_token: ?*cancel.Token = null,
 
     fn add(self: *Builder, token: Ast.TokenIndex, token_type: TokenType, token_modifiers: TokenModifiers) error{OutOfMemory}!void {
         const tree = &self.handle.tree;
@@ -288,6 +290,13 @@ fn colorIdentifierBasedOnType(
 }
 
 fn writeNodeTokens(builder: *Builder, node: Ast.Node.Index) Asta.Error!void {
+    // Voluntary client-cancel exit: the client cancelled this request, so
+    // the partial tokens are being discarded (RequestCancelled verdict);
+    // stop descending instead of walking the rest.
+    if (builder.cancel_token) |t| {
+        if (t.isCancelled()) return;
+    }
+
     const handle = builder.handle;
     const tree = &handle.tree;
 
@@ -1174,6 +1183,7 @@ pub fn writeSemanticTokens(
     arena: std.mem.Allocator,
     asta: *Asta,
     handle: *DocumentStore.Handle,
+    cancel_token: ?*cancel.Token,
     loc: ?offsets.Loc,
     encoding: offsets.Encoding,
     limited: bool,
@@ -1189,11 +1199,18 @@ pub fn writeSemanticTokens(
         .limited = limited,
         .overlappingTokenSupport = overlappingTokenSupport,
         .loc = loc,
+        .cancel_token = cancel_token,
     };
 
     // reverse the ast from the root declarations
     for (tree.rootDecls()) |child| {
         try writeNodeTokens(&builder, child);
+    }
+
+    // Voluntary client-cancel exit: skip the trailing comment scan too —
+    // the result is discarded (RequestCancelled verdict).
+    if (builder.cancel_token) |t| {
+        if (t.isCancelled()) return .{ .data = &.{} };
     }
 
     return try builder.finish();
@@ -1217,6 +1234,7 @@ pub fn semanticTokensFullHandler(ctx: FeatureContext, request: types.semantic_to
         ctx.arena,
         &asta,
         handle,
+        ctx.cancel_token,
         null,
         ctx.offset_encoding,
         ctx.settings.semantic_tokens == .partial,
@@ -1244,6 +1262,7 @@ pub fn semanticTokensRangeHandler(ctx: FeatureContext, request: types.semantic_t
         ctx.arena,
         &asta,
         handle,
+        ctx.cancel_token,
         loc,
         ctx.offset_encoding,
         ctx.settings.semantic_tokens == .partial,
