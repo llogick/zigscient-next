@@ -10,6 +10,7 @@ const Ast = std.zig.Ast;
 
 const types = @import("lsp").types;
 const offsets = @import("../util/offsets.zig");
+const cancel = @import("../server/cancel.zig");
 const ast = @import("../analysis/ast.zig");
 const Asta = @import("../analysis/Asta.zig");
 const tracy = @import("tracy");
@@ -47,6 +48,7 @@ pub fn getDocumentSymbols(
     arena: std.mem.Allocator,
     tree: *const Ast,
     encoding: offsets.Encoding,
+    cancel_token: ?*const cancel.Token,
 ) error{OutOfMemory}![]types.DocumentSymbol {
     var symbols: std.ArrayList(Symbol) = .empty;
     var total_symbol_count: usize = 0;
@@ -66,6 +68,15 @@ pub fn getDocumentSymbols(
     var walker: ast.Walker = try .init(arena, tree, .root);
     defer walker.deinit(arena);
     while (try walker.next(arena, tree)) |event| {
+        if (cancel_token) |t| {
+            if (t.isCancelled()) return try convertSymbols(
+                arena,
+                tree,
+                symbols.items,
+                total_symbol_count,
+                encoding,
+            );
+        }
         const node = switch (event) {
             .open => |node| node,
             .close => {
@@ -292,6 +303,31 @@ fn convertSymbols(
 pub fn documentSymbolsHandler(ctx: FeatureContext, request: types.DocumentSymbol.Params) Error!lsp.ResultType("textDocument/documentSymbol") {
     const handle = ctx.zigHandle(request.textDocument.uri) orelse return null;
     return .{
-        .document_symbols = try getDocumentSymbols(ctx.arena, &handle.tree, ctx.offset_encoding),
+        .document_symbols = try getDocumentSymbols(ctx.arena, &handle.tree, ctx.offset_encoding, ctx.cancel_token),
     };
+}
+
+test "document symbols - cancelled token exits the walk with partial symbols" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+
+    const source =
+        \\const S = struct {
+        \\    fn f() void {}
+        \\};
+    ;
+    var tree = try std.zig.Ast.parse(arena.allocator(), source, .{});
+    defer tree.deinit(arena.allocator());
+
+    // Non-vacuous baseline: the same source produces symbols when not cancelled.
+    const full = try getDocumentSymbols(arena.allocator(), &tree, .@"utf-16", null);
+    try std.testing.expect(full.len > 0);
+
+    // Cancelled before the walk: the per-event check must exit on the first
+    // iteration with an empty result (the verdict layer then answers
+    // RequestCancelled). Removing the checkpoint makes this return `full`.
+    var token = cancel.Token{ .id = .{ .number = 1 }, .method = "textDocument/documentSymbol" };
+    token.cancelled.store(true, .release);
+    const cancelled = try getDocumentSymbols(arena.allocator(), &tree, .@"utf-16", &token);
+    try std.testing.expectEqual(@as(usize, 0), cancelled.len);
 }

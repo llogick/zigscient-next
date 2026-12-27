@@ -978,21 +978,20 @@ test "loop - a request cancelled at receipt is answered without being dispatched
     );
 }
 
-// The post-handler cancellation verdict at the seam: a cancel during a running
-// handler is hard to make deterministic through real dispatch, so this
-// exercises `processMessage` directly. Same hover request, two tokens: the
-// un-cancelled control runs the handler and writes the (null) result; the
-// pre-cancelled token answers `error.RequestCancelled` after the handler ran
-// and writes nothing.
+// The task-start cancellation verdict at the seam: a cancel landing mid-flight
+// is hard to make deterministic through real dispatch, so this exercises
+// `processMessage` directly. Same hover request, two tokens: the un-cancelled
+// control runs the handler and writes the (null) result; the pre-cancelled
+// token answers `error.RequestCancelled` without running the handler and
+// writes nothing.
 test "seam - processMessage answers RequestCancelled for a cancelled token" {
     const harness = try LoopHarness.init();
     defer harness.deinit();
 
-    // The handler must run *before* the cancellation verdict: a cancelled request is
-    // not short-circuited, the client just gets the error instead of the
-    // result. Without this probe the test would still pass if the token were
-    // checked before `sendRequestSync`, because the error and the missing
-    // response are identical.
+    // The probe is the teeth: a pre-cancelled token must skip the handler
+    // entirely. Without the task-start verdict the handler would run and the
+    // post-handler verdict would still answer the error — identical on the
+    // wire, double the work. Only this counter pins down the difference.
     const HandlerProbe = struct {
         calls: usize = 0,
 
@@ -1037,9 +1036,9 @@ test "seam - processMessage answers RequestCancelled for a cancelled token" {
         // Leave the table empty for `destroy`'s teardown assertion.
         harness.server.cancel_table.remove(token);
     }
-    // The handler ran for the cancelled request too; only the response was
-    // replaced by the error.
-    try std.testing.expectEqual(@as(usize, 2), handler_probe.calls);
+    // The handler ran only for the control: the cancelled request was skipped
+    // before dispatch.
+    try std.testing.expectEqual(@as(usize, 1), handler_probe.calls);
 
     // Only the control wrote a response.
     try std.testing.expectEqual(@as(usize, 1), harness.outboundCount());

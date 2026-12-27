@@ -8,6 +8,7 @@ const Ast = std.zig.Ast;
 
 const DocumentStore = @import("../documents/DocumentStore.zig");
 const ast = @import("../analysis/ast.zig");
+const cancel = @import("../server/cancel.zig");
 const types = @import("lsp").types;
 const offsets = @import("../util/offsets.zig");
 
@@ -16,6 +17,7 @@ pub fn generateSelectionRanges(
     handle: *DocumentStore.Handle,
     positions: []const types.Position,
     offset_encoding: offsets.Encoding,
+    cancel_token: ?*const cancel.Token,
 ) error{OutOfMemory}!?[]types.SelectionRange {
     // For each of the input positions, we need to compute the stack of AST
     // nodes/ranges which contain the position. At the moment, we do this in a
@@ -26,7 +28,11 @@ pub fn generateSelectionRanges(
     // descending into the child containing the position at every step.
     const result = try arena.alloc(types.SelectionRange, positions.len);
     var locs: std.ArrayList(offsets.Loc) = try .initCapacity(arena, 32);
+    var completed: usize = 0;
     for (positions, result) |position, *out| {
+        if (cancel_token) |t| {
+            if (t.isCancelled()) return result[0..completed];
+        }
         const index = handle.line_index.positionToIndex(handle.tree.source, position, offset_encoding);
 
         locs.clearRetainingCapacity();
@@ -73,6 +79,7 @@ pub fn generateSelectionRanges(
             range.parent = if (i + 1 < selection_ranges.len) &selection_ranges[i + 1] else null;
         }
         out.* = selection_ranges[0];
+        completed += 1;
     }
 
     return result;
@@ -84,5 +91,5 @@ fn shorterLocsFirst(_: void, lhs: offsets.Loc, rhs: offsets.Loc) bool {
 
 pub fn selectionRangeHandler(ctx: FeatureContext, request: types.SelectionRange.Params) Error!?[]types.SelectionRange {
     const handle = ctx.getHandle(request.textDocument.uri) orelse return null;
-    return try generateSelectionRanges(ctx.arena, handle, request.positions, ctx.offset_encoding);
+    return try generateSelectionRanges(ctx.arena, handle, request.positions, ctx.offset_encoding, ctx.cancel_token);
 }

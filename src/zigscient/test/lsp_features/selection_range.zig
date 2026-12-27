@@ -38,6 +38,46 @@ test "variadic function" {
     });
 }
 
+test "cancelled token exits before scanning" {
+    var ctx: Context = try .init();
+    defer ctx.deinit();
+
+    const test_uri = try ctx.addDocument(.{
+        .source =
+        \\fn f() void {}
+        ,
+    });
+    const handle = ctx.server.document_store.getHandle(test_uri) orelse return error.MissingHandle;
+
+    const positions = [_]types.Position{.{ .line = 0, .character = 0 }};
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+
+    // Non-vacuous baseline: the same input produces ranges when not cancelled.
+    const full = (try ls_kit.selection_range.generateSelectionRanges(
+        arena.allocator(),
+        handle,
+        &positions,
+        .@"utf-16",
+        null,
+    )) orelse return error.InvalidResponse;
+    try std.testing.expect(full.len > 0);
+
+    // Cancelled before the scan: the per-position check must exit with an
+    // empty result (the verdict layer then answers RequestCancelled).
+    // Removing the checkpoint makes this return `full`.
+    var token = ls_kit.cancel.Token{ .id = .{ .number = 1 }, .method = "textDocument/selectionRange" };
+    token.cancelled.store(true, .release);
+    const cancelled = (try ls_kit.selection_range.generateSelectionRanges(
+        arena.allocator(),
+        handle,
+        &positions,
+        .@"utf-16",
+        &token,
+    )) orelse return error.InvalidResponse;
+    try std.testing.expectEqual(@as(usize, 0), cancelled.len);
+}
+
 fn testSelectionRange(source: []const u8, want: []const []const u8) !void {
     var phr = try helper.collectClearPlaceholders(allocator, source);
     defer phr.deinit(allocator);

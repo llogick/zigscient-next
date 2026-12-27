@@ -1165,6 +1165,20 @@ fn processMessage(server: *Server, arena: std.mem.Allocator, message: Message, t
     // re-validate here: for `.concurrent` messages this runs on a worker, and
     // the status it would read may already belong to a later message.
 
+    // Task-start verdict: a cancel that landed between the loop's pre-dispatch
+    // skip and this task starting must not run the handler. The error reaches
+    // `reportMessageError`, which answers `RequestCancelled` on the wire.
+    //
+    // The window it guards is µs-wide: the lane applies cancels at receipt, so
+    // a request cancelled while queued (reader queue is 256 deep) is already
+    // tokened when the loop pops it and the pre-dispatch skip fires first.
+    // Keep it anyway — one atomic load per request — because the window's
+    // relative share grows if the queue ever shrinks, and it keeps the
+    // receipt→pop→start→handler boundaries uniformly guarded.
+    if (token) |t| {
+        if (t.isCancelled()) return error.RequestCancelled;
+    }
+
     switch (message) {
         .request => |request| switch (request.params) {
             .other => try jsonrpc.sendToClientResponse(&server.channel, request.id, @as(?void, null)),
