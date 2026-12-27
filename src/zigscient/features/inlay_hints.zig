@@ -14,6 +14,7 @@ const offsets = @import("../util/offsets.zig");
 const tracy = @import("tracy");
 const ast = @import("../analysis/ast.zig");
 const Settings = @import("../settings/Default.zig");
+const cancel = @import("../server/cancel.zig");
 
 const data = @import("version_data");
 
@@ -534,6 +535,7 @@ pub fn writeRangeInlayHint(
     settings: *const Settings,
     asta: *Asta,
     handle: *DocumentStore.Handle,
+    cancel_token: ?*cancel.Token,
     loc: offsets.Loc,
     hover_kind: types.MarkupKind,
     offset_encoding: offsets.Encoding,
@@ -549,6 +551,12 @@ pub fn writeRangeInlayHint(
     var walker: ast.Walker = try .init(arena, &handle.tree, .root);
     defer walker.deinit(arena);
     while (try walker.nextIgnoreClose(arena, &handle.tree)) |node| {
+        // Voluntary client-cancel exit: the client cancelled this request, so
+        // the result is being discarded — stop the walk and return empty; the
+        // post-handler verdict answers RequestCancelled regardless.
+        if (cancel_token) |t| {
+            if (t.isCancelled()) return &.{};
+        }
         if (offsets.locIntersect(loc, offsets.nodeToLoc(&handle.tree, node))) {
             try writeNodeInlayHint(&builder, &handle.tree, node);
         } else {
@@ -574,6 +582,7 @@ pub fn inlayHintHandler(ctx: FeatureContext, request: types.InlayHint.Params) Er
         ctx.settings,
         &asta,
         handle,
+        ctx.cancel_token,
         loc,
         hover_kind,
         ctx.offset_encoding,

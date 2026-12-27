@@ -14,6 +14,7 @@ const types = lsp.types;
 const offsets = @import("../util/offsets.zig");
 const ast = @import("../analysis/ast.zig");
 const tracy = @import("tracy");
+const cancel = @import("../server/cancel.zig");
 
 fn labelReferences(
     allocator: std.mem.Allocator,
@@ -74,6 +75,7 @@ const Builder = struct {
     did_add_decl_handle: bool = false,
     asta: *Asta,
     encoding: offsets.Encoding,
+    cancel_token: ?*cancel.Token = null,
 
     const Context = struct {
         builder: *Builder,
@@ -105,7 +107,15 @@ const Builder = struct {
         try referenceNode(&context, &handle.tree, node);
         var walker: ast.Walker = try .init(self.allocator, &handle.tree, node);
         defer walker.deinit(self.allocator);
-        while (try walker.nextIgnoreClose(self.allocator, &handle.tree)) |child| try referenceNode(&context, &handle.tree, child);
+        while (try walker.nextIgnoreClose(self.allocator, &handle.tree)) |child| {
+            // Voluntary client-cancel exit: the client cancelled this request,
+            // so the partial references are being discarded (RequestCancelled
+            // verdict); stop descending instead of walking the rest.
+            if (self.cancel_token) |t| {
+                if (t.isCancelled()) return;
+            }
+            try referenceNode(&context, &handle.tree, child);
+        }
     }
 
     fn referenceNode(self: *const Context, tree: *const Ast, node: Ast.Node.Index) Asta.Error!void {
@@ -301,6 +311,7 @@ fn symbolReferences(
     /// exclude references from the std library
     skip_std_references: bool,
     curr_handle: *DocumentStore.Handle,
+    cancel_token: ?*cancel.Token,
 ) Asta.Error!std.ArrayList(types.Location) {
     const tracy_zone = tracy.trace(@src());
     defer tracy_zone.end();
@@ -345,6 +356,7 @@ fn symbolReferences(
         .decl_handle = decl_handle,
         .local_only_decl = local_node != null,
         .encoding = encoding,
+        .cancel_token = cancel_token,
     };
     errdefer builder.deinit();
 
@@ -737,6 +749,7 @@ pub fn generalReferencesHandler(ctx: FeatureContext, request: GeneralReferencesR
                 include_decl,
                 ctx.settings.skip_std_references,
                 handle,
+                ctx.cancel_token,
             ),
         };
     };

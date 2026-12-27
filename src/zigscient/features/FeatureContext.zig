@@ -13,6 +13,7 @@ const Progress = @import("../server/Progress.zig");
 const InternPool = @import("../analysis/pool/InternPool.zig");
 const Settings = @import("../settings/Default.zig");
 const capabilities = @import("../server/capabilities.zig");
+const cancel = @import("../server/cancel.zig");
 const offsets = @import("../util/offsets.zig");
 
 const FeatureContext = @This();
@@ -71,6 +72,11 @@ client_capabilities: *const capabilities.ClientCapabilities,
 offset_encoding: offsets.Encoding,
 diagnostics_collection: *DiagnosticsCollection,
 progress: *Progress,
+/// The request's cancel token, registered by the reader lane for
+/// every `.concurrent` request; `null` when the request has no
+/// token (background jobs, direct driver calls). Arena-owned:
+/// valid exactly for the duration of the handler call.
+cancel_token: ?*cancel.Token = null,
 
 /// Returns the open document for `uri`, if any.
 pub fn getHandle(self: FeatureContext, uri: []const u8) ?*DocumentStore.Handle {
@@ -83,6 +89,17 @@ pub fn zigHandle(self: FeatureContext, uri: []const u8) ?*DocumentStore.Handle {
     const handle = self.getHandle(uri) orelse return null;
     if (handle.tree.mode == .zon) return null;
     return handle;
+}
+
+/// Voluntary client-cancel exit for read-only feature work. The client
+/// cancelled this request (`$/cancelRequest`), so the result is being
+/// discarded: the post-handler verdict answers `RequestCancelled`
+/// regardless of what the handler returns, so an early exit here only
+/// saves work and never changes the response. Mutation paths must not
+/// consult this: a cancel never stops a mutation in flight.
+pub fn clientCancelled(self: FeatureContext) bool {
+    const token = self.cancel_token orelse return false;
+    return token.isCancelled();
 }
 
 pub fn positionToIndex(self: FeatureContext, handle: *DocumentStore.Handle, position: types.Position) usize {

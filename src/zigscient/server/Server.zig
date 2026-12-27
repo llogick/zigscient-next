@@ -849,6 +849,10 @@ fn readerLoop(server: *Server, queue: *std.Io.Queue(Entry)) LoopError!void {
         // is a no-op.
         if (message == .notification and message.notification.params == .@"$/cancelRequest") {
             server.cancel_table.cancel(message.notification.params.@"$/cancelRequest".id);
+            // No logging here: this lane is the only stdin reader, and a
+            // transport write that blocks (full stdout pipe) between frame
+            // reads would delay every later cancel flag. The loop thread's
+            // verdict logs prove application.
         }
 
         // Register at read time — after the mandatory lane there is exactly one reader,
@@ -1121,6 +1125,14 @@ fn responseIdText(id: ?lsp.JsonRPCMessage.ID) []const u8 {
 }
 
 pub fn sendRequestSync(server: *Server, arena: std.mem.Allocator, comptime method: []const u8, params: lsp.ParamsType(method)) Error!lsp.ResultType(method) {
+    return server.sendRequestSyncToken(arena, method, params, null);
+}
+
+/// The request path: the cancel token registered for this request rides
+/// along into the feature context, so a handler's voluntary exits can
+/// observe a client cancel. `null` only for the driver/test entry points,
+/// which have no request-scoped token.
+fn sendRequestSyncToken(server: *Server, arena: std.mem.Allocator, comptime method: []const u8, params: lsp.ParamsType(method), token: ?*cancel.Token) Error!lsp.ResultType(method) {
     comptime assert(lsp.isRequestMethod(method));
     const tracy_zone = tracy.traceNamed(@src(), "sendRequestSync(" ++ method ++ ")");
     defer tracy_zone.end();
@@ -1128,7 +1140,9 @@ pub fn sendRequestSync(server: *Server, arena: std.mem.Allocator, comptime metho
 
     const descriptor = comptime registry.request(method);
     if (comptime descriptor.scope == .feature) {
-        return @field(descriptor.Module, descriptor.func)(server.featureContext(arena), params);
+        var ctx = server.featureContext(arena);
+        ctx.cancel_token = token;
+        return @field(descriptor.Module, descriptor.func)(ctx, params);
     }
     return @field(descriptor.Module, descriptor.func)(server, arena, params);
 }
@@ -1155,7 +1169,7 @@ fn processMessage(server: *Server, arena: std.mem.Allocator, message: Message, t
         .request => |request| switch (request.params) {
             .other => try jsonrpc.sendToClientResponse(&server.channel, request.id, @as(?void, null)),
             inline else => |params, method| {
-                const result = try server.sendRequestSync(arena, @tagName(method), params);
+                const result = try server.sendRequestSyncToken(arena, @tagName(method), params, token);
                 if (hooks_mod.enabled) server.reportHandler(@tagName(method));
                 // Read the verdict after the handler returned and before
                 // the response write; a cancel that arrives during or after the

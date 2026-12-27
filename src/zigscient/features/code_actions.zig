@@ -1243,6 +1243,12 @@ test getCaptureLoc {
 
 pub fn codeActionHandler(ctx: FeatureContext, request: types.CodeAction.Params) Error!lsp.ResultType("textDocument/codeAction") {
     const handle = ctx.getHandle(request.textDocument.uri) orelse return null;
+    // Voluntary client-cancel exit before the expensive ZIR work: the client
+    // cancelled this request, so any result is discarded anyway. A cancel
+    // arriving mid-generation cannot stop it (the engine call publishes
+    // through the document's lazy cache); the post-handler verdict answers
+    // RequestCancelled either way.
+    if (ctx.clientCancelled()) return null;
 
     // as of right now, only ast-check errors may get a code action
     if (handle.tree.errors.len != 0) return null;

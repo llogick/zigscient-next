@@ -11,6 +11,7 @@ const ast = @import("../analysis/ast.zig");
 const types = @import("lsp").types;
 const offsets = @import("../util/offsets.zig");
 const tracy = @import("tracy");
+const cancel = @import("../server/cancel.zig");
 
 const FoldingRange = struct {
     loc: offsets.Loc,
@@ -151,7 +152,7 @@ const Builder = struct {
     }
 };
 
-pub fn generateFoldingRanges(allocator: std.mem.Allocator, tree: *const Ast, encoding: offsets.Encoding) error{OutOfMemory}![]types.FoldingRange {
+pub fn generateFoldingRanges(allocator: std.mem.Allocator, tree: *const Ast, encoding: offsets.Encoding, cancel_token: ?*cancel.Token) error{OutOfMemory}![]types.FoldingRange {
     var builder: Builder = .{
         .allocator = allocator,
         .locations = .empty,
@@ -163,6 +164,11 @@ pub fn generateFoldingRanges(allocator: std.mem.Allocator, tree: *const Ast, enc
     var start_doc_comment: ?Ast.TokenIndex = null;
     var end_doc_comment: ?Ast.TokenIndex = null;
     for (0..tree.tokens.len) |i| {
+        // Voluntary client-cancel exit: the client cancelled this request, so
+        // the partial ranges are being discarded (RequestCancelled verdict).
+        if (cancel_token) |t| {
+            if (t.isCancelled()) return try builder.getRanges();
+        }
         const token: Ast.TokenIndex = @intCast(i);
         switch (tree.tokenTag(token)) {
             .doc_comment,
@@ -222,6 +228,11 @@ pub fn generateFoldingRanges(allocator: std.mem.Allocator, tree: *const Ast, enc
     }
 
     for (0..tree.nodes.len) |i| {
+        // Voluntary client-cancel exit: the client cancelled this request, so
+        // the partial ranges are being discarded (RequestCancelled verdict).
+        if (cancel_token) |t| {
+            if (t.isCancelled()) return try builder.getRanges();
+        }
         const node: Ast.Node.Index = @fromBackingInt(@intCast(i));
 
         switch (tree.nodeTag(node)) {
@@ -390,5 +401,34 @@ pub fn generateFoldingRanges(allocator: std.mem.Allocator, tree: *const Ast, enc
 pub fn foldingRangeHandler(ctx: FeatureContext, request: types.FoldingRange.Params) Error!?[]types.FoldingRange {
     const handle = ctx.getHandle(request.textDocument.uri) orelse return null;
 
-    return try generateFoldingRanges(ctx.arena, &handle.tree, ctx.offset_encoding);
+    return try generateFoldingRanges(ctx.arena, &handle.tree, ctx.offset_encoding, ctx.cancel_token);
+}
+
+test "folding ranges - cancelled token exits before walking" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+
+    const source =
+        \\const S = struct {
+        \\    fn f(self: *S) void {
+        \\        if (self) {
+        \\            _ = 1;
+        \\        }
+        \\    }
+        \\};
+    ;
+    var tree = try std.zig.Ast.parse(arena.allocator(), source, .{});
+    defer tree.deinit(arena.allocator());
+
+    // Non-vacuous baseline: the same source produces ranges when not cancelled.
+    const full = try generateFoldingRanges(arena.allocator(), &tree, .@"utf-16", null);
+    try std.testing.expect(full.len > 0);
+
+    // Cancelled before the walk: the per-node token check must exit on the
+    // first iteration with an empty result (the verdict layer then answers
+    // RequestCancelled). Removing the checkpoint makes this return `full`.
+    var token = cancel.Token{ .id = .{ .number = 1 }, .method = "textDocument/foldingRange" };
+    token.cancelled.store(true, .release);
+    const cancelled = try generateFoldingRanges(arena.allocator(), &tree, .@"utf-16", &token);
+    try std.testing.expectEqual(@as(usize, 0), cancelled.len);
 }
