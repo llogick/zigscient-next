@@ -135,6 +135,23 @@ pub const ResolvedSettings = struct {
     disable_notifications: bool,
     disable_compilations: bool,
     disable_aira: bool,
+
+    /// Snapshots the manager's currently resolved values into a `ResolvedSettings`.
+    pub fn fromManager(settings_manager: *const ls_kit.settings.Manager) ResolvedSettings {
+        return .{
+            .self_file_path = settings_manager.self_file_path,
+            .zig_exe_path = settings_manager.settings.zig_exe_path,
+            .zig_lib_dir = settings_manager.zig_lib_dir,
+            .builtin_path = settings_manager.settings.builtin_path,
+            .bss_check = settings_manager.bss_check,
+            .environ_map = settings_manager.environ_map,
+            .global_cache_dir = settings_manager.global_cache_dir,
+            .wasi_preopens = settings_manager.wasi_preopens,
+            .disable_notifications = settings_manager.settings.disable_notifications,
+            .disable_compilations = settings_manager.settings.disable_compilations,
+            .disable_aira = settings_manager.settings.disable_aira,
+        };
+    }
 };
 
 /// Frees every loaded handle, every retired handle, and every build file, then

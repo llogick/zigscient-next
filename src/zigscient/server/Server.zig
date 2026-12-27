@@ -143,244 +143,6 @@ pub const Status = enum {
     exiting_failure,
 };
 
-/// Builds the request-scoped view handed to feature implementations.
-pub fn featureContext(server: *Server, arena: std.mem.Allocator) FeatureContext {
-    return .{
-        .io = server.io,
-        .allocator = server.allocator,
-        .arena = arena,
-        .document_store = &server.document_store,
-        .ip = &server.ip,
-        .settings = &server.settings_manager.settings,
-        .client_capabilities = &server.client_capabilities,
-        .offset_encoding = server.offset_encoding,
-        .diagnostics_collection = &server.diagnostics_collection,
-        .progress = &server.progress,
-    };
-}
-
-pub fn initAsta(server: *Server, arena: std.mem.Allocator, handle: ?*DocumentStore.Handle) Asta {
-    return server.featureContext(arena).initAsta(handle);
-}
-
-pub fn generateDiagnostics(server: *Server, handle: *DocumentStore.Handle) void {
-    if (!server.client_capabilities.supports_publish_diagnostics) return;
-    const do = struct {
-        fn do(param_server: *Server, param_handle: *DocumentStore.Handle) std.Io.Cancelable!void {
-            const ctx = param_server.featureContext(param_server.allocator);
-            return diagnostics_gen.generateProjectDiagnostics(ctx, param_handle);
-        }
-    }.do;
-    server.wait_group.async(server.io, do, .{ server, handle });
-}
-
-pub fn createResolvedSettings(settings_manager: *const settings.Manager) DocumentStore.ResolvedSettings {
-    return .{
-        .self_file_path = settings_manager.self_file_path,
-        .zig_exe_path = settings_manager.settings.zig_exe_path,
-        .zig_lib_dir = settings_manager.zig_lib_dir,
-        .builtin_path = settings_manager.settings.builtin_path,
-        .bss_check = settings_manager.bss_check,
-        .environ_map = settings_manager.environ_map,
-        .global_cache_dir = settings_manager.global_cache_dir,
-        .wasi_preopens = settings_manager.wasi_preopens,
-        .disable_notifications = settings_manager.settings.disable_notifications,
-        .disable_compilations = settings_manager.settings.disable_compilations,
-        .disable_aira = settings_manager.settings.disable_aira,
-    };
-}
-
-/// Loads the frontend settings (file or system defaults) into the manager and
-/// shows load failures. Bootstrap-time, loop-thread: failures queue as
-/// `window/showMessage` while the server is `.uninitialized` and are delivered
-/// when `initialize` is handled.
-pub fn loadFrontendSettings(server: *Server, maybe_settings_path: ?[]const u8) error{ Canceled, OutOfMemory }!void {
-    var loaded = try server.settings_manager.loadValues(server.allocator, maybe_settings_path);
-    defer loaded.deinit(server.allocator);
-    for (loaded.messages) |msg| {
-        server.showMessage(.Error, "{s}", .{msg});
-    }
-}
-
-/// Resolves the manager's pending changes and applies them: shows validation
-/// messages, publishes the resolved settings into the document store, and
-/// invalidates/regenerates what the changes affect.
-/// Loop-thread policy: message queueing and the `.initialized` gates read
-/// `server.status`.
-pub fn resolveAndApply(server: *Server) error{ Canceled, OutOfMemory }!void {
-    var result = try server.settings_manager.resolveSettings(server.allocator);
-    defer result.deinit(server.allocator);
-
-    for (result.messages) |msg| {
-        server.showMessage(.Error, "{s}", .{msg});
-    }
-
-    const new_zig_exe_path: bool = result.did_change.zig_exe_path;
-    const new_zig_lib_path: bool = result.did_change.zig_lib_path;
-    const new_force_autofix: bool = result.did_change.force_autofix;
-    const disable_compilations_did_change: bool = result.did_change.disable_compilations;
-
-    server.document_store.settings = Server.createResolvedSettings(server.settings_manager);
-
-    if (server.status == .initialized and DocumentStore.supports_build_system) {
-        if (new_zig_exe_path or new_zig_lib_path) {
-            // Snapshot under the store mutex: `wait_group` workers can insert
-            // into `build_files` (build-file loads) while this loop runs.
-            var build_file_uris = try server.document_store.snapshotBuildFileUris(server.allocator);
-            defer build_file_uris.deinit(server.allocator);
-            for (build_file_uris.items) |build_file_uri| {
-                server.document_store.invalidateBuildFile(build_file_uri, .other);
-            }
-        }
-        if (disable_compilations_did_change) {
-            for (server.workspaces.values()) |wrkspc| {
-                const bld_doc_uri = wrkspc.buildFileUri() orelse continue;
-                const bld_doc = server.document_store.getBuildFile(bld_doc_uri) orelse continue;
-                try bld_doc.triggerRedoCompilation(&server.document_store);
-            }
-        }
-    }
-
-    if (server.status == .initialized and
-        (new_zig_exe_path or new_zig_lib_path) and
-        server.client_capabilities.supports_publish_diagnostics)
-    {
-        // Snapshot under the store mutex: `wait_group` workers can insert into
-        // `handles` (lazy loads) while diagnostics are regenerated below.
-        var handles_snapshot = try server.document_store.snapshotHandles(server.allocator);
-        defer handles_snapshot.deinit(server.allocator);
-        for (handles_snapshot.items) |handle| {
-            if (!handle.isLspSynced()) continue;
-            server.generateDiagnostics(handle);
-        }
-    }
-
-    // <---------------------------------------------------------->
-    //  don't modify settings after here, only show messages
-    // <---------------------------------------------------------->
-
-    check: {
-        if (!std.process.can_spawn) break :check;
-        if (server.status != .initialized) break :check;
-
-        // TODO there should a way to suppress this message
-        if (server.settings_manager.zig_info == null) {
-            server.showMessage(.Warning, "The `zig` executable could not be found.", .{});
-        } else if (server.settings_manager.zig_lib_dir == null) {
-            server.showMessage(.Warning, "The Zig standard library directory could not be resolved.", .{});
-        }
-    }
-
-    check: {
-        if (server.status != .initialized) break :check;
-
-        switch (server.settings_manager.bss_check) {
-            .pending, .success => break :check,
-            .failure_self_exe_path_null => {
-                server.showMessage(
-                    .Warning,
-                    "Zigscient: build system: could not determine the path to the server executable; build-system support is unavailable.",
-                    .{},
-                );
-            },
-            .failure_unsupported_zig_version => {
-                const zig_version = server.settings_manager.zig_info.?.version;
-
-                server.showMessage(
-                    .Warning,
-                    "Zigscient: build system: unsupported Zig version `{f}`. Minimum supported Zig version is {q}.",
-                    .{ zig_version, build_options.minimum_runtime_zig_version_string },
-                );
-            },
-            .failure_unsupported_config_format => {
-                const zig_version = server.settings_manager.zig_info.?.version;
-
-                server.showMessage(
-                    .Warning,
-                    "Zigscient: build system: Zig `{f}` writes build configurations in a format this Zigscient cannot read (built against Zig `{f}`); build-system support is unavailable. Check for a newer Zigscient version.",
-                    .{ zig_version, builtin.zig_version },
-                );
-            },
-        }
-    }
-
-    if (server.settings_manager.settings.enable_build_on_save orelse false) {
-        if (!BuildOnSaveSupport.isSupportedComptime()) {
-            // This message is not very helpful but it relatively uncommon to happen anyway.
-            settings_log.info("'enable_build_on_save' is ignored because build-on-save is not supported by this build of the server", .{});
-        } else if (server.status == .initialized and (server.settings_manager.settings.zig_exe_path == null or server.settings_manager.zig_lib_dir == null)) {
-            settings_log.warn("'enable_build_on_save' is ignored because Zig could not be found", .{});
-        } else if (server.status == .initialized and !server.client_capabilities.supports_publish_diagnostics) {
-            settings_log.warn("'enable_build_on_save' is ignored because it is not supported by {s}", .{server.client_capabilities.client_name orelse "your editor"});
-        } else if (server.status == .initialized and server.settings_manager.bss_check != .success) {
-            settings_log.warn("'enable_build_on_save' is ignored because the Build System check failed", .{});
-        } else if (server.status == .initialized and server.settings_manager.zig_info != null) {
-            switch (BuildOnSaveSupport.isSupportedRuntime(server.settings_manager.zig_info.?.version)) {
-                .supported => {},
-                .invalid_linux_kernel_version => |*utsname_release| settings_log.warn("build-on-save cannot run in watch mode because the Linux version '{s}' could not be parsed", .{std.mem.sliceTo(utsname_release, 0)}),
-                .unsupported_linux_kernel_version => |kernel_version| settings_log.warn("build-on-save cannot run in watch mode because it is not supported by Linux '{f}' (requires at least {f})", .{ kernel_version, BuildOnSaveSupport.minimum_linux_version }),
-                .unsupported_zig_version => settings_log.warn("build-on-save cannot run in watch mode because it is not supported on {t} with Zig {f} (requires ≥ {f})", .{ builtin.os.tag, server.settings_manager.zig_info.?.version, BuildOnSaveSupport.minimum_zig_version }),
-                .unsupported_os => settings_log.warn("build-on-save cannot run in watch mode because it is not supported on {t}", .{builtin.os.tag}),
-            }
-        }
-    }
-
-    if (new_force_autofix) {
-        switch (autofix.workaround(server.featureContext(server.allocator))) {
-            .none => {},
-            .unavailable => {
-                settings_log.warn("`force_autofix` is ignored because it is not supported by {s}", .{server.client_capabilities.client_name orelse "your editor"});
-            },
-            .on_save, .will_save_wait_until => |workaround| {
-                settings_log.info("autofix workaround enabled: '{t}'", .{workaround});
-            },
-        }
-    }
-}
-
-/// Send a `window/showMessage` notification to the client that will display a message in the user interface.
-/// Loop-thread policy: the queueing decision reads and writes `status` and
-/// `pending_show_messages`, which only the loop thread touches.
-pub fn showMessage(
-    server: *Server,
-    message_type: types.window.MessageType,
-    comptime fmt: []const u8,
-    args: anytype,
-) void {
-    var message = server.allocator.print(fmt, args) catch return;
-    defer server.allocator.free(message);
-    switch (message_type) {
-        .Error => show_log.err("{s}", .{message}),
-        .Warning => show_log.warn("{s}", .{message}),
-        .Info => show_log.info("{s}", .{message}),
-        .Log, .Debug => show_log.debug("{s}", .{message}),
-        _ => show_log.debug("{s}", .{message}),
-    }
-    switch (server.status) {
-        .uninitialized => {
-            server.pending_show_messages.ensureUnusedCapacity(server.allocator, 1) catch return;
-            server.pending_show_messages.appendAssumeCapacity(.{
-                .type = message_type,
-                .message = message,
-            });
-            // Ownership moved into `pending_show_messages`; clear so the defer above does not free it.
-            message = "";
-            return;
-        },
-        .initializing,
-        .initialized,
-        => {},
-        .shutdown,
-        .exiting_success,
-        .exiting_failure,
-        => return,
-    }
-    server.channel.notify("window/showMessage", types.window.ShowMessageParams{
-        .type = message_type,
-        .message = message,
-    }) catch |err| show_log.warn("failed to show message: {}", .{err});
-}
-
 const SupportedRequests = registry.Requests;
 const SupportedNotifications = registry.Notifications;
 
@@ -565,7 +327,7 @@ pub fn create(options: CreateOptions) std.mem.Allocator.Error!*Server {
         .cancel_table = cancel.Table.init(io, allocator),
         .preopen = Preopen.init(io, allocator),
     };
-    server.document_store.settings = createResolvedSettings(server.settings_manager);
+    server.document_store.settings = .fromManager(server.settings_manager);
 
     server.ip = try InternPool.init(io, allocator);
     errdefer server.ip.deinit(allocator);
@@ -1348,6 +1110,228 @@ fn validateMessage(server: *const Server, message: Message) Error!void {
         .exiting_failure,
         => unreachable,
     }
+}
+
+/// Builds the request-scoped view handed to feature implementations.
+pub fn featureContext(server: *Server, arena: std.mem.Allocator) FeatureContext {
+    return .{
+        .io = server.io,
+        .allocator = server.allocator,
+        .arena = arena,
+        .document_store = &server.document_store,
+        .ip = &server.ip,
+        .settings = &server.settings_manager.settings,
+        .client_capabilities = &server.client_capabilities,
+        .offset_encoding = server.offset_encoding,
+        .diagnostics_collection = &server.diagnostics_collection,
+        .progress = &server.progress,
+    };
+}
+
+pub fn initAsta(server: *Server, arena: std.mem.Allocator, handle: ?*DocumentStore.Handle) Asta {
+    return server.featureContext(arena).initAsta(handle);
+}
+
+pub fn generateDiagnostics(server: *Server, handle: *DocumentStore.Handle) void {
+    if (!server.client_capabilities.supports_publish_diagnostics) return;
+    const do = struct {
+        fn do(param_server: *Server, param_handle: *DocumentStore.Handle) std.Io.Cancelable!void {
+            const ctx = param_server.featureContext(param_server.allocator);
+            return diagnostics_gen.generateProjectDiagnostics(ctx, param_handle);
+        }
+    }.do;
+    server.wait_group.async(server.io, do, .{ server, handle });
+}
+
+/// Loads the frontend settings (file or system defaults) into the manager and
+/// shows load failures. Bootstrap-time, loop-thread: failures queue as
+/// `window/showMessage` while the server is `.uninitialized` and are delivered
+/// when `initialize` is handled.
+pub fn loadFrontendSettings(server: *Server, maybe_settings_path: ?[]const u8) error{ Canceled, OutOfMemory }!void {
+    var loaded = try server.settings_manager.loadValues(server.allocator, maybe_settings_path);
+    defer loaded.deinit(server.allocator);
+    for (loaded.messages) |msg| {
+        server.showMessage(.Error, "{s}", .{msg});
+    }
+}
+
+/// Resolves the manager's pending changes and applies them: shows validation
+/// messages, publishes the resolved settings into the document store, and
+/// invalidates/regenerates what the changes affect.
+/// Loop-thread policy: message queueing and the `.initialized` gates read
+/// `server.status`.
+pub fn resolveAndApply(server: *Server) error{ Canceled, OutOfMemory }!void {
+    var result = try server.settings_manager.resolveSettings(server.allocator);
+    defer result.deinit(server.allocator);
+
+    for (result.messages) |msg| {
+        server.showMessage(.Error, "{s}", .{msg});
+    }
+
+    const new_zig_exe_path: bool = result.did_change.zig_exe_path;
+    const new_zig_lib_path: bool = result.did_change.zig_lib_path;
+    const new_force_autofix: bool = result.did_change.force_autofix;
+    const disable_compilations_did_change: bool = result.did_change.disable_compilations;
+
+    server.document_store.settings = .fromManager(server.settings_manager);
+
+    if (server.status == .initialized and DocumentStore.supports_build_system) {
+        if (new_zig_exe_path or new_zig_lib_path) {
+            // Snapshot under the store mutex: `wait_group` workers can insert
+            // into `build_files` (build-file loads) while this loop runs.
+            var build_file_uris = try server.document_store.snapshotBuildFileUris(server.allocator);
+            defer build_file_uris.deinit(server.allocator);
+            for (build_file_uris.items) |build_file_uri| {
+                server.document_store.invalidateBuildFile(build_file_uri, .other);
+            }
+        }
+        if (disable_compilations_did_change) {
+            for (server.workspaces.values()) |wrkspc| {
+                const bld_doc_uri = wrkspc.buildFileUri() orelse continue;
+                const bld_doc = server.document_store.getBuildFile(bld_doc_uri) orelse continue;
+                try bld_doc.triggerRedoCompilation(&server.document_store);
+            }
+        }
+    }
+
+    if (server.status == .initialized and
+        (new_zig_exe_path or new_zig_lib_path) and
+        server.client_capabilities.supports_publish_diagnostics)
+    {
+        // Snapshot under the store mutex: `wait_group` workers can insert into
+        // `handles` (lazy loads) while diagnostics are regenerated below.
+        var handles_snapshot = try server.document_store.snapshotHandles(server.allocator);
+        defer handles_snapshot.deinit(server.allocator);
+        for (handles_snapshot.items) |handle| {
+            if (!handle.isLspSynced()) continue;
+            server.generateDiagnostics(handle);
+        }
+    }
+
+    // <---------------------------------------------------------->
+    //  don't modify settings after here, only show messages
+    // <---------------------------------------------------------->
+
+    check: {
+        if (!std.process.can_spawn) break :check;
+        if (server.status != .initialized) break :check;
+
+        // TODO there should a way to suppress this message
+        if (server.settings_manager.zig_info == null) {
+            server.showMessage(.Warning, "The `zig` executable could not be found.", .{});
+        } else if (server.settings_manager.zig_lib_dir == null) {
+            server.showMessage(.Warning, "The Zig standard library directory could not be resolved.", .{});
+        }
+    }
+
+    check: {
+        if (server.status != .initialized) break :check;
+
+        switch (server.settings_manager.bss_check) {
+            .pending, .success => break :check,
+            .failure_self_exe_path_null => {
+                server.showMessage(
+                    .Warning,
+                    "Zigscient: build system: could not determine the path to the server executable; build-system support is unavailable.",
+                    .{},
+                );
+            },
+            .failure_unsupported_zig_version => {
+                const zig_version = server.settings_manager.zig_info.?.version;
+
+                server.showMessage(
+                    .Warning,
+                    "Zigscient: build system: unsupported Zig version `{f}`. Minimum supported Zig version is {q}.",
+                    .{ zig_version, build_options.minimum_runtime_zig_version_string },
+                );
+            },
+            .failure_unsupported_config_format => {
+                const zig_version = server.settings_manager.zig_info.?.version;
+
+                server.showMessage(
+                    .Warning,
+                    "Zigscient: build system: Zig `{f}` writes build configurations in a format this Zigscient cannot read (built against Zig `{f}`); build-system support is unavailable. Check for a newer Zigscient version.",
+                    .{ zig_version, builtin.zig_version },
+                );
+            },
+        }
+    }
+
+    if (server.settings_manager.settings.enable_build_on_save orelse false) {
+        if (!BuildOnSaveSupport.isSupportedComptime()) {
+            // This message is not very helpful but it relatively uncommon to happen anyway.
+            settings_log.info("'enable_build_on_save' is ignored because build-on-save is not supported by this build of the server", .{});
+        } else if (server.status == .initialized and (server.settings_manager.settings.zig_exe_path == null or server.settings_manager.zig_lib_dir == null)) {
+            settings_log.warn("'enable_build_on_save' is ignored because Zig could not be found", .{});
+        } else if (server.status == .initialized and !server.client_capabilities.supports_publish_diagnostics) {
+            settings_log.warn("'enable_build_on_save' is ignored because it is not supported by {s}", .{server.client_capabilities.client_name orelse "your editor"});
+        } else if (server.status == .initialized and server.settings_manager.bss_check != .success) {
+            settings_log.warn("'enable_build_on_save' is ignored because the Build System check failed", .{});
+        } else if (server.status == .initialized and server.settings_manager.zig_info != null) {
+            switch (BuildOnSaveSupport.isSupportedRuntime(server.settings_manager.zig_info.?.version)) {
+                .supported => {},
+                .invalid_linux_kernel_version => |*utsname_release| settings_log.warn("build-on-save cannot run in watch mode because the Linux version '{s}' could not be parsed", .{std.mem.sliceTo(utsname_release, 0)}),
+                .unsupported_linux_kernel_version => |kernel_version| settings_log.warn("build-on-save cannot run in watch mode because it is not supported by Linux '{f}' (requires at least {f})", .{ kernel_version, BuildOnSaveSupport.minimum_linux_version }),
+                .unsupported_zig_version => settings_log.warn("build-on-save cannot run in watch mode because it is not supported on {t} with Zig {f} (requires ≥ {f})", .{ builtin.os.tag, server.settings_manager.zig_info.?.version, BuildOnSaveSupport.minimum_zig_version }),
+                .unsupported_os => settings_log.warn("build-on-save cannot run in watch mode because it is not supported on {t}", .{builtin.os.tag}),
+            }
+        }
+    }
+
+    if (new_force_autofix) {
+        switch (autofix.workaround(server.featureContext(server.allocator))) {
+            .none => {},
+            .unavailable => {
+                settings_log.warn("`force_autofix` is ignored because it is not supported by {s}", .{server.client_capabilities.client_name orelse "your editor"});
+            },
+            .on_save, .will_save_wait_until => |workaround| {
+                settings_log.info("autofix workaround enabled: '{t}'", .{workaround});
+            },
+        }
+    }
+}
+
+/// Send a `window/showMessage` notification to the client that will display a message in the user interface.
+/// Loop-thread policy: the queueing decision reads and writes `status` and
+/// `pending_show_messages`, which only the loop thread touches.
+pub fn showMessage(
+    server: *Server,
+    message_type: types.window.MessageType,
+    comptime fmt: []const u8,
+    args: anytype,
+) void {
+    var message = server.allocator.print(fmt, args) catch return;
+    defer server.allocator.free(message);
+    switch (message_type) {
+        .Error => show_log.err("{s}", .{message}),
+        .Warning => show_log.warn("{s}", .{message}),
+        .Info => show_log.info("{s}", .{message}),
+        .Log, .Debug => show_log.debug("{s}", .{message}),
+        _ => show_log.debug("{s}", .{message}),
+    }
+    switch (server.status) {
+        .uninitialized => {
+            server.pending_show_messages.ensureUnusedCapacity(server.allocator, 1) catch return;
+            server.pending_show_messages.appendAssumeCapacity(.{
+                .type = message_type,
+                .message = message,
+            });
+            // Ownership moved into `pending_show_messages`; clear so the defer above does not free it.
+            message = "";
+            return;
+        },
+        .initializing,
+        .initialized,
+        => {},
+        .shutdown,
+        .exiting_success,
+        .exiting_failure,
+        => return,
+    }
+    server.channel.notify("window/showMessage", types.window.ShowMessageParams{
+        .type = message_type,
+        .message = message,
+    }) catch |err| show_log.warn("failed to show message: {}", .{err});
 }
 
 // If a response needs to be handled in a serialized manner see the condition in dispatchOf
