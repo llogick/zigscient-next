@@ -35,6 +35,7 @@ const Module = @import("Module.zig");
 
 test {
     _ = @import("codegen.zig");
+    _ = link.LdScript;
     _ = link.MappedFile;
 }
 
