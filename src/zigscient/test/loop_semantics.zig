@@ -1024,7 +1024,6 @@ test "seam - processMessage answers RequestCancelled for a cancelled token" {
         var arena: std.heap.ArenaAllocator = .init(harness.allocator);
         defer arena.deinit();
         const token = harness.server.cancel_table.register(
-            arena.allocator(),
             .{ .number = 42 },
             "textDocument/hover",
         ) orelse return error.TokenRegistrationFailed;

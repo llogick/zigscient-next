@@ -127,6 +127,7 @@ workspaces: WorkspaceStore = .{},
 preopen: Preopen,
 
 pub const Error = FeatureContext.Error;
+const ReportedError = FeatureContext.ReportedError;
 
 pub const Status = enum {
     /// the server has not received a `initialize` request
@@ -156,9 +157,9 @@ const Inbound = struct {
     arena: std.heap.ArenaAllocator.State,
     json: []u8,
     /// The cancellation token for this request, registered by the reader lane
-    /// at read time; `null` for everything else. The message arena owns
-    /// the token and the table only borrows it: whoever owns this `Inbound`
-    /// removes the token from the table *before* the arena deinits.
+    /// at read time; `null` for everything else. The table owns the token and
+    /// its string-id copy; whoever owns this `Inbound` either hands the token
+    /// to its single dispatch owner or removes it through `disposeInbound`.
     token: ?*cancel.Token,
 };
 
@@ -264,11 +265,11 @@ fn isCancellableRequest(message: Message) bool {
     };
 }
 
-/// Registers the cancel token for a cancellable request in the message arena
-/// — the arena owns the token, the table only borrows it; the caller removes
-/// it from the table before the arena deinits. `null` on OOM: the request
-/// runs un-cancellable, which must never fail the request (accepted residual).
-fn registerForCancel(server: *Server, arena: std.mem.Allocator, message: Message) ?*cancel.Token {
+/// Registers the cancel token for a cancellable request. The table owns the
+/// token and its string-id copy; whoever takes ownership of the message
+/// removes it when done. `null` on OOM: the request runs un-cancellable,
+/// which must never fail the request (accepted residual).
+fn registerForCancel(server: *Server, message: Message) ?*cancel.Token {
     assert(isCancellableRequest(message));
     const request = switch (message) {
         .request => |request| request,
@@ -276,7 +277,7 @@ fn registerForCancel(server: *Server, arena: std.mem.Allocator, message: Message
     };
     switch (request.params) {
         .other => unreachable, // guaranteed by the predicate
-        inline else => |_, method| return server.cancel_table.register(arena, request.id, @tagName(method)),
+        inline else => |_, method| return server.cancel_table.register(request.id, @tagName(method)),
     }
 }
 
@@ -341,10 +342,10 @@ pub fn create(options: CreateOptions) std.mem.Allocator.Error!*Server {
 
 pub fn destroy(server: *Server) void {
     server.wait_group.cancel(server.io);
-    // Every token must have left the table by now: workers remove theirs
-    // before the arena deinits and the loop's disposal sites remove the
-    // rest. `cancel` above blocks until the tasks finished, so a non-zero
-    // count here is a forgotten deregistration.
+    // Every token must have left the table by now: each dispatch owner
+    // removes its token when the message finishes and the loop's disposal
+    // sites remove the rest. `cancel` above blocks until the tasks finished,
+    // so a non-zero count here is a forgotten removal.
     assert(server.cancel_table.count() == 0);
     server.cancel_table.deinit();
     server.preopen.deinit();
@@ -440,30 +441,27 @@ pub fn loop(server: *Server) LoopError!void {
         // before the drain below, instead of pointlessly waiting for in-flight
         // work and then reporting `InvalidRequest`.
         if (server.validateMessage(inbound.message)) |_| {
-            defer server.allocator.free(inbound.json);
             // Cancellation verdict before dispatch: a request cancelled at
             // receipt is answered without spawning the task — the loop-only
             // table could not cover this, because the cancel notification
-            // would sit behind the same drain. `disposeInbound` would
-            // double-free `json` (the defer above owns it), so the token and
-            // the arena are disposed here, in the same order.
+            // would sit behind the same drain.
             if (inbound.token) |token| {
                 if (token.isCancelled()) {
                     loop_log.debug("skipping {f}: cancelled before dispatch", .{fmtMessage(inbound.message)});
-                    // Cleanup is a `defer`, not a trailing sequence: `try`
-                    // propagates `error.Canceled` in the type even though the
-                    // current write path cannot produce it. If that ever
-                    // changes, the token must still leave the table (or
-                    // `destroy`'s teardown assertion fires) and the arena must
-                    // still be freed.
-                    defer {
-                        server.cancel_table.remove(token);
-                        inbound.arena.promote(server.allocator).deinit();
-                    }
-                    try server.sendErrorMessage(inbound.message, error.RequestCancelled);
+                    // `disposeInbound` is the one funnel for an inbound never
+                    // handed to a handler (json, table-owned token, arena),
+                    // and it is a `defer` so every exit disposes it. The
+                    // response write's only error is OOM and `sendErrorMessage`
+                    // swallows it today, but cleanup must not be sequenced
+                    // after reporting.
+                    defer disposeInbound(server, inbound);
+                    server.sendErrorMessage(inbound.message, error.RequestCancelled);
                     continue;
                 }
             }
+            // The json buffer is independent of the arena/token; the loop
+            // frees it once dispatch has taken ownership of the rest.
+            defer server.allocator.free(inbound.json);
             // Test hook: after validation, before the drain and before any
             // dispatch, so a task a probe spawns here is already in
             // `wait_group` when the drain below awaits it.
@@ -545,7 +543,7 @@ pub fn loop(server: *Server) LoopError!void {
             // removal has a single site. Declared before the send so a `try`
             // failure cannot leak the token, arena or json.
             defer disposeInbound(server, inbound);
-            try server.rejectMessage(inbound.message, err);
+            server.rejectMessage(inbound.message, err);
         }
     }
 }
@@ -624,11 +622,10 @@ fn readerLoop(server: *Server, queue: *std.Io.Queue(Entry)) LoopError!void {
         // degrades to an un-cancellable request, never a failure.
         var token: ?*cancel.Token = null;
         if (isCancellableRequest(message)) {
-            token = registerForCancel(server, arena.allocator(), message);
+            token = registerForCancel(server, message);
         }
-        // If the enqueue below fails, the `arena.deinit` errdefer above frees
-        // the token; take it out of the table first (errdefers run in reverse
-        // declaration order).
+        // The table owns the token; if the enqueue below fails, release it
+        // here (the parse arena/json errdefers above release their parts).
         errdefer if (token) |t| server.cancel_table.remove(t);
 
         if (!shutdown_seen) {
@@ -725,11 +722,10 @@ fn discardBacklog(server: *Server, reader: *Reader) LoopError!void {
 }
 
 /// Frees everything that came off the lane but was never handed to a handler:
-/// the JSON and the parse arena. One funnel for the reject path, the shutdown-backlog
-/// discard and `freeQueued`, so the token removal has a single site.
+/// the JSON, the table-owned cancel token and the parse arena. One funnel for
+/// the pre-dispatch skip, the reject path, the shutdown-backlog discard and
+/// `freeQueued`, so disposal has a single implementation.
 fn disposeInbound(server: *Server, inbound: Inbound) void {
-    // The token must leave the table before the arena deinits — the
-    // table key is the arena-backed id.
     if (inbound.token) |token| server.cancel_table.remove(token);
     server.allocator.free(inbound.json);
     inbound.arena.promote(server.allocator).deinit();
@@ -779,7 +775,7 @@ fn isShutdownRequest(message: Message) ?lsp.JsonRPCMessage.ID {
 /// reader lane. Deliberately does not touch `status`: there is exactly one
 /// writer of `status`, the loop thread. The lane publishes `shutdown_observed`
 /// after it has enqueued the marker.
-fn answerShutdown(server: *Server, id: lsp.JsonRPCMessage.ID) error{ Canceled, OutOfMemory }!void {
+fn answerShutdown(server: *Server, id: lsp.JsonRPCMessage.ID) error{OutOfMemory}!void {
     // Same order as `shutdownHandler`: stop announcing, then answer. The client
     // is owed this response even though its `exit` is not read yet.
     server.client_writes_closed.store(true, .release);
@@ -975,16 +971,14 @@ fn processMessageReportError(
     message: Message,
     token: ?*cancel.Token,
 ) std.Io.Cancelable!void {
-    // The token must leave the table before the arena deinits — the table key
-    // is the arena-backed id, and the lane dereferences the token under the
-    // mutex. Both callers dispose the arena after this returns: the loop's
-    // defer encloses the synchronous call, and `processMessageInTask` declares
-    // its defer before calling. Keep both orderings.
+    // The token is table-owned; this defer is its single release once the
+    // message has been handed to a dispatch owner, so every handler error,
+    // cancel and response path frees it when the message is done.
     defer if (token) |t| server.cancel_table.remove(t);
 
-    server.processMessage(arena, message, token) catch |err| {
-        if (err == error.Canceled) return error.Canceled;
-        try server.reportMessageError(message, err);
+    server.processMessage(arena, message, token) catch |err| switch (err) {
+        error.Canceled => return error.Canceled,
+        else => |e| server.reportMessageError(message, e),
     };
 }
 
@@ -1003,25 +997,26 @@ fn processMessageInTask(
 
 /// Report a handler failure. Runs on whichever thread handled the message, so it
 /// must not read loop-thread state (`status`): the loop may be moving it on.
-fn reportMessageError(server: *Server, message: Message, err: Error) std.Io.Cancelable!void {
+fn reportMessageError(server: *Server, message: Message, err: ReportedError) void {
     // A cancellation is expected client behavior, not a server failure: log
     // at debug and skip the error-return trace.
     if (err == error.RequestCancelled) {
         loop_log.debug("discarding the result of {f}: cancelled", .{fmtMessage(message)});
-        return server.sendErrorMessage(message, err);
+        server.sendErrorMessage(message, err);
+        return;
     }
     loop_log.err("failed to process {f}: {}", .{ fmtMessage(message), err });
     if (@errorReturnTrace()) |trace| {
         std.debug.dumpErrorReturnTrace(trace);
     }
-    return server.sendErrorMessage(message, err);
+    server.sendErrorMessage(message, err);
 }
 
 /// Report a message `validateMessage` rejected. Always runs on the loop thread,
 /// so `status == .shutdown` can be treated as the expected case: a client may
 /// race the server's shutdown, and a notification has no response to carry the
 /// error. A request still gets the protocol-mandated `InvalidRequest`.
-fn rejectMessage(server: *Server, message: Message, err: Error) std.Io.Cancelable!void {
+fn rejectMessage(server: *Server, message: Message, err: ValidationError) void {
     if (server.status == .shutdown) {
         loop_log.debug("rejecting {f} after shutdown: {}", .{ fmtMessage(message), err });
     } else {
@@ -1030,10 +1025,10 @@ fn rejectMessage(server: *Server, message: Message, err: Error) std.Io.Cancelabl
             std.debug.dumpErrorReturnTrace(trace);
         }
     }
-    return server.sendErrorMessage(message, err);
+    server.sendErrorMessage(message, err);
 }
 
-fn sendErrorMessage(server: *Server, message: Message, err: Error) std.Io.Cancelable!void {
+fn sendErrorMessage(server: *Server, message: Message, err: ReportedError) void {
     switch (message) {
         .request => |request| {
             // Best-effort: if the error response itself cannot be written
@@ -1041,7 +1036,6 @@ fn sendErrorMessage(server: *Server, message: Message, err: Error) std.Io.Cancel
             // is the record.
             jsonrpc.sendToClientResponseError(&server.channel, request.id, .{
                 .code = @fromBackingInt(@intCast(switch (err) {
-                    error.Canceled => unreachable, // checked by the caller
                     error.OutOfMemory => @backingInt(types.ErrorCodes.InternalError),
                     error.ParseError => @backingInt(types.ErrorCodes.ParseError),
                     error.InvalidRequest => @backingInt(types.ErrorCodes.InvalidRequest),
@@ -1061,7 +1055,10 @@ fn sendErrorMessage(server: *Server, message: Message, err: Error) std.Io.Cancel
     }
 }
 
-fn validateMessage(server: *const Server, message: Message) Error!void {
+/// Errors `validateMessage` can return: receive-order checks only.
+const ValidationError = error{ InvalidRequest, MethodNotFound, ServerNotInitialized };
+
+fn validateMessage(server: *const Server, message: Message) ValidationError!void {
     const tracy_zone = tracy.trace(@src());
     defer tracy_zone.end();
 

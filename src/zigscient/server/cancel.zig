@@ -9,12 +9,13 @@
 //! reaper, no second thread — the JSON-RPC id is the only stable handle and
 //! one atomic bit is all the signal needed.
 //!
-//! Lifetime: the entry (the message arena) owns the token; the table only
-//! borrows it. `remove` must run before the arena deinits — the key is the
-//! arena-backed id and the lane dereferences the token under the mutex. The
-//! removal sites are `processMessageReportError`'s defer (dispatched
-//! concurrent requests), the loop's cancelled-at-receipt skip, and
-//! `disposeInbound` (reject and discarded backlog).
+//! Lifetime: the table owns each token, including a table-allocator copy of a
+//! string id. `remove` frees the token and that copy; the message arena owns
+//! nothing the table references, so removal is not ordered against arena
+//! teardown. The removal sites are `processMessageReportError`'s defer
+//! (dispatched concurrent requests), `disposeInbound` (cancelled-at-receipt
+//! skip, reject, discarded backlog and teardown queue drain), and the lane's
+//! enqueue-failure `errdefer`.
 //!
 //! Rule: only read-only requests may be registered. Every `.concurrent`
 //! request is currently read-only (`rename`/`willSaveWaitUntil` return edits;
@@ -33,10 +34,10 @@ const Server = @import("Server.zig");
 const ID = types.ID;
 
 pub const Token = struct {
-    /// Arena-backed (the message arena); lives exactly as long as the
-    /// `Inbound`/worker that registered it.
+    /// Table-owned: a `.string` id is a table-allocator copy, freed by
+    /// `Table.remove`; a `.number` id is stored by value.
     id: ID,
-    /// Arena-backed or a comptime string literal; logging and table dumps
+    /// A comptime string literal from the registry; logging and table dumps
     /// only.
     method: []const u8,
     /// The only signal. Set by the lane at receipt and re-applied by
@@ -73,7 +74,7 @@ pub const IdContext = struct {
 
 pub const Table = struct {
     io: std.Io,
-    /// Backs the map's own storage, which outlives any single message.
+    /// Backs the map, every token, and each token's string-id copy.
     allocator: std.mem.Allocator,
     /// `lockUncancelable` only; every critical section is tiny and log-free
     /// (the reader blocks on it).
@@ -89,16 +90,44 @@ pub const Table = struct {
         self.* = undefined;
     }
 
-    /// Allocates the token in `arena` (the message arena) and inserts it
-    /// under the mutex. Returns `null` on OOM: registration degrades — that
-    /// one request runs un-cancellable — and must never fail the request.
-    pub fn register(self: *Table, arena: std.mem.Allocator, id: ID, method: []const u8) ?*Token {
-        const token = arena.create(Token) catch return null;
-        token.* = .{ .id = id, .method = method };
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-        self.map.put(self.allocator, id, token) catch return null;
+    /// Allocates the token (and, for a string id, a copy of the id) from the
+    /// table allocator and inserts it under the mutex. On a duplicate id the
+    /// slot is overwritten and its key is re-pointed at the new token's id
+    /// copy, so removing the superseded token cannot dangle the live key.
+    /// Returns `null` on OOM: registration degrades — that one request runs
+    /// un-cancellable — and must never fail the request.
+    pub fn register(self: *Table, id: ID, method: []const u8) ?*Token {
+        const token = self.allocator.create(Token) catch return null;
+        const owned_id: ID = switch (id) {
+            .number => |n| .{ .number = n },
+            .string => |s| .{ .string = self.allocator.dupe(u8, s) catch {
+                self.allocator.destroy(token);
+                return null;
+            } },
+        };
+        token.* = .{ .id = owned_id, .method = method };
+
+        const inserted = blk: {
+            self.mutex.lockUncancelable(self.io);
+            defer self.mutex.unlock(self.io);
+            const gop = self.map.getOrPut(self.allocator, owned_id) catch break :blk false;
+            if (gop.found_existing) gop.key_ptr.* = owned_id;
+            gop.value_ptr.* = token;
+            break :blk true;
+        };
+        if (!inserted) {
+            self.freeToken(token);
+            return null;
+        }
         return token;
+    }
+
+    fn freeToken(self: *Table, token: *Token) void {
+        switch (token.id) {
+            .string => |s| self.allocator.free(s),
+            .number => {},
+        }
+        self.allocator.destroy(token);
     }
 
     /// Applies a cancel: look up and store under the same lock section. Do
@@ -113,12 +142,17 @@ pub const Table = struct {
 
     /// Removes the entry only if the stored pointer is `token`: defends
     /// against id reuse overwriting the slot (a stale owner must not delete
-    /// someone else's entry).
+    /// someone else's entry). Frees the token and its string-id copy in every
+    /// case, including a superseded registration whose slot was overwritten.
     pub fn remove(self: *Table, token: *Token) void {
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-        const slot = self.map.getPtr(token.id) orelse return;
-        if (slot.* == token) _ = self.map.remove(token.id);
+        {
+            self.mutex.lockUncancelable(self.io);
+            defer self.mutex.unlock(self.io);
+            if (self.map.getPtr(token.id)) |slot| {
+                if (slot.* == token) _ = self.map.remove(token.id);
+            }
+        }
+        self.freeToken(token);
     }
 
     /// For the teardown assertion in `Server.destroy`.
@@ -140,11 +174,8 @@ test "table - register, cancel, remove" {
     var table = Table.init(std.testing.io, std.testing.allocator);
     defer table.deinit();
 
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-
     const id: ID = .{ .number = 7 };
-    const token = table.register(arena.allocator(), id, "textDocument/hover").?;
+    const token = table.register(id, "textDocument/hover").?;
     try std.testing.expectEqual(@as(usize, 1), table.count());
     try std.testing.expect(!token.isCancelled());
 
@@ -156,20 +187,15 @@ test "table - register, cancel, remove" {
 
     table.remove(token);
     try std.testing.expectEqual(@as(usize, 0), table.count());
-    // The token is arena-owned, so it stays readable after removal.
-    try std.testing.expect(token.isCancelled());
 }
 
 test "table - duplicate id overwrites; a stale remove is a no-op" {
     var table = Table.init(std.testing.io, std.testing.allocator);
     defer table.deinit();
 
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-
     const id: ID = .{ .string = "reuse" };
-    const first = table.register(arena.allocator(), id, "textDocument/hover").?;
-    const second = table.register(arena.allocator(), id, "textDocument/hover").?;
+    const first = table.register(id, "textDocument/hover").?;
+    const second = table.register(id, "textDocument/hover").?;
     try std.testing.expect(first != second);
     try std.testing.expectEqual(@as(usize, 1), table.count());
 
@@ -177,10 +203,12 @@ test "table - duplicate id overwrites; a stale remove is a no-op" {
     try std.testing.expect(!first.isCancelled());
     try std.testing.expect(second.isCancelled());
 
-    // Id reuse (ABA): the stale owner must not delete the live slot.
+    // Id reuse (ABA): the stale owner must not delete the live slot; it frees
+    // only its own token and id copy.
     table.remove(first);
     try std.testing.expectEqual(@as(usize, 1), table.count());
 
+    // The live slot still finds its token through its own id copy.
     table.remove(second);
     try std.testing.expectEqual(@as(usize, 0), table.count());
 }
@@ -189,13 +217,10 @@ test "table - numeric and string ids do not collide" {
     var table = Table.init(std.testing.io, std.testing.allocator);
     defer table.deinit();
 
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-
     const number: ID = .{ .number = 3 };
     const string: ID = .{ .string = "3" };
-    const number_token = table.register(arena.allocator(), number, "textDocument/hover").?;
-    const string_token = table.register(arena.allocator(), string, "textDocument/hover").?;
+    const number_token = table.register(number, "textDocument/hover").?;
+    const string_token = table.register(string, "textDocument/hover").?;
     try std.testing.expectEqual(@as(usize, 2), table.count());
 
     table.cancel(number);
@@ -208,13 +233,28 @@ test "table - numeric and string ids do not collide" {
 }
 
 test "table - register degrades to null on OOM" {
+    var table = Table.init(std.testing.io, std.testing.failing_allocator);
+    defer table.deinit();
+
+    // One request runs un-cancellable; the table stays usable and empty.
+    try std.testing.expectEqual(@as(?*Token, null), table.register(.{ .number = 1 }, "m"));
+    try std.testing.expectEqual(@as(usize, 0), table.count());
+}
+
+test "table - token owns a copy of a string id past its source arena" {
     var table = Table.init(std.testing.io, std.testing.allocator);
     defer table.deinit();
 
-    var arena: std.heap.ArenaAllocator = .init(std.testing.failing_allocator);
-    defer arena.deinit();
+    const token = blk: {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        const id: ID = .{ .string = "owned-id" };
+        break :blk table.register(id, "textDocument/hover").?;
+    };
 
-    // One request runs un-cancellable; the table stays usable and empty.
-    try std.testing.expectEqual(@as(?*Token, null), table.register(arena.allocator(), .{ .number = 1 }, "m"));
+    try std.testing.expectEqualStrings("owned-id", token.id.string);
+    table.cancel(.{ .string = "owned-id" });
+    try std.testing.expect(token.isCancelled());
+    table.remove(token);
     try std.testing.expectEqual(@as(usize, 0), table.count());
 }

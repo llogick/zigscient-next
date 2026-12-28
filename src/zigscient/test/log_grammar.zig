@@ -71,7 +71,12 @@ fn expectWireLine(comptime scope: []const u8, comptime expected_body: []const u8
 }
 
 test "log wire grammar: registry events" {
-    var logger: ls_kit.Logger = .{ .level = .debug, .lsp_transport = &fake_transport, .dump_to_stderr = false };
+    var channel: ls_kit.ClientChannel = .{
+        .io = std.testing.io,
+        .allocator = std.testing.allocator,
+        .transport = &fake_transport,
+    };
+    var logger: ls_kit.Logger = .{ .level = .debug, .lsp_channel = &channel, .dump_to_stderr = false };
     global_logger = &logger;
 
     const settings_log = wireLogType(.ls_settings);
@@ -149,4 +154,25 @@ test "log wire grammar: registry events" {
         .args = .{ .x = 1 },
     });
     try expectWireLine("build_doc", "compilation_args uri=\"/w/build.zig\" args={\"x\":1}");
+}
+
+test "log mirror respects the channel write gate" {
+    var gate: std.atomic.Value(bool) = .init(true);
+    var channel: ls_kit.ClientChannel = .{
+        .io = std.testing.io,
+        .allocator = std.testing.allocator,
+        .transport = &fake_transport,
+        .gate = &gate,
+    };
+    var logger: ls_kit.Logger = .{ .level = .debug, .lsp_channel = &channel, .dump_to_stderr = false };
+    global_logger = &logger;
+    const settings_log = wireLogType(.ls_settings);
+
+    captured_len = 0;
+    logkv.info(settings_log, "loaded", .{ .path = "/x/zls.json" });
+    try std.testing.expectEqual(@as(usize, 0), captured_len);
+
+    gate.store(false, .release);
+    logkv.info(settings_log, "loaded", .{ .path = "/x/zls.json" });
+    try std.testing.expect(captured_len > 0);
 }

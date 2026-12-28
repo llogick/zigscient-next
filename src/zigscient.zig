@@ -178,19 +178,31 @@ pub fn main(init: InitMini) anyerror!u8 {
     }) = .init(&stdio.transport);
     const jsonio: *lsp.Transport = &thread_safe_stdio.transport;
 
-    logger.lsp_transport = if (cli_opts.disable_logging_to_jsonio) null else jsonio;
     logger.dump_to_stderr = cli_opts.enable_logging_to_stderr;
     logger.level = cli_opts.log_level orelse logger.level;
-    defer {
-        logger.lsp_transport = null;
-        logger.dump_to_stderr = true;
-    }
+    defer logger.dump_to_stderr = true;
 
     const self_file_path = sp: {
         if (std.fs.path.isAbsolute(cli_opts.argv0)) break :sp cli_opts.argv0;
         const cur_path = std.process.currentPathAlloc(rtctx.io, rtctx.arena) catch break :sp null;
         break :sp std.fs.path.resolve(rtctx.arena, &.{ cur_path, cli_opts.argv0 }) catch null;
     };
+
+    var settman: ls_kit.settings.Manager = try .init(rtctx.io, rtctx.gpa, &env_map, self_file_path);
+    defer settman.deinit();
+
+    const server: *ls_kit.Server = try .create(.{
+        .io = rtctx.io,
+        .allocator = rtctx.gpa,
+        .transport = jsonio,
+        .settings_manager = &settman,
+    });
+    defer server.destroy();
+
+    // The log mirror goes through the channel: same write gate and
+    // uncancelable write chokepoint as every other client-bound frame.
+    logger.lsp_channel = if (cli_opts.disable_logging_to_jsonio) null else &server.channel;
+    defer logger.lsp_channel = null;
 
     // "Hello" + "o/": the last `o` doubles as the waver's head.
     log.info("Hello/", .{});
@@ -203,17 +215,6 @@ pub fn main(init: InitMini) anyerror!u8 {
     });
     log.info("{q}", .{cli_opts.argv0});
     log.info("", .{});
-
-    var settman: ls_kit.settings.Manager = try .init(rtctx.io, rtctx.gpa, &env_map, self_file_path);
-    defer settman.deinit();
-
-    const server: *ls_kit.Server = try .create(.{
-        .io = rtctx.io,
-        .allocator = rtctx.gpa,
-        .transport = jsonio,
-        .settings_manager = &settman,
-    });
-    defer server.destroy();
 
     try server.loadFrontendSettings(cli_opts.settings_file_path);
     try server.resolveAndApply();

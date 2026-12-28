@@ -34,39 +34,39 @@ io: std.Io,
 allocator: std.mem.Allocator,
 
 /// Sends a server→client request. An announcement: gated like `notify`. Write
-/// errors propagate so the caller can log which message failed.
+/// failures are logged by the channel; only OOM propagates.
 pub fn request(
     self: *ClientChannel,
     id: lsp.JsonRPCMessage.ID,
     method: []const u8,
     params: anytype,
-) (std.mem.Allocator.Error || lsp.Transport.WriteError)!void {
+) error{OutOfMemory}!void {
     const message = lsp.TypedJsonRPCRequest(@TypeOf(params)){
         .id = id,
         .method = method,
         .params = params,
     };
-    try self.sendAnnouncement(message);
+    try self.sendAnnouncement(method, message);
 }
 
-/// Sends a notification. An announcement: gated. Write errors propagate so
-/// the caller can log which message failed.
-pub fn notify(self: *ClientChannel, method: []const u8, params: anytype) (std.mem.Allocator.Error || lsp.Transport.WriteError)!void {
+/// Sends a notification. An announcement: gated. Write failures are logged by
+/// the channel; only OOM propagates.
+pub fn notify(self: *ClientChannel, method: []const u8, params: anytype) error{OutOfMemory}!void {
     const message = lsp.TypedJsonRPCNotification(@TypeOf(params)){
         .method = method,
         .params = params,
     };
-    try self.sendAnnouncement(message);
+    try self.sendAnnouncement(method, message);
 }
 
 /// Sends a response to a client request. Not an announcement: the gate does
-/// not apply (see the module doc). Write errors propagate so the caller can
-/// log which message failed.
+/// not apply (see the module doc). Write failures are logged by the channel;
+/// only OOM propagates.
 pub fn respond(
     self: *ClientChannel,
     id: lsp.JsonRPCMessage.ID,
     result: anytype,
-) (std.mem.Allocator.Error || lsp.Transport.WriteError)!void {
+) error{OutOfMemory}!void {
     const message = lsp.TypedJsonRPCResponse(@TypeOf(result)){
         .id = id,
         .result_or_error = .{ .result = result },
@@ -74,39 +74,53 @@ pub fn respond(
     try self.sendResponse(message);
 }
 
-/// Sends an error response. Same ungated policy as `respond`. Write errors
-/// propagate so the caller can log which message failed.
+/// Sends an error response. Same ungated policy as `respond`. Write failures
+/// are logged by the channel; only OOM propagates.
 pub fn respondError(
     self: *ClientChannel,
     id: lsp.JsonRPCMessage.ID,
     err: lsp.JsonRPCMessage.Response.Error,
-) (std.mem.Allocator.Error || lsp.Transport.WriteError)!void {
+) error{OutOfMemory}!void {
     const message = lsp.JsonRPCMessage{
         .response = .{ .id = id, .result_or_error = .{ .@"error" = err } },
     };
     try self.sendResponse(message);
 }
 
-/// Announcements: dropped — debug-logged so the drop stays diagnosable —
-/// once the gate is set.
-fn sendAnnouncement(self: *ClientChannel, message: anytype) (std.mem.Allocator.Error || lsp.Transport.WriteError)!void {
-    const json_message = try self.stringify(message);
-    defer self.allocator.free(json_message);
+/// Writes an already-rendered announcement frame. The log mirror owns its
+/// rendering buffer and must not re-stringify; it still checks the gate.
+/// Write failures are ignored because a failed log mirror cannot be reported
+/// over itself, and drops are not logged to avoid recursing into the logger.
+pub fn rawAnnouncement(self: *ClientChannel, json_message: []const u8) void {
+    if (self.transport == null) return;
+    if (self.gate) |gate| {
+        if (gate.load(.acquire)) return;
+    }
+    self.writeFrame(json_message) catch {};
+}
 
+/// Announcements: dropped — debug-logged so the drop stays diagnosable —
+/// once the gate is set. The gate is checked before stringifying so a
+/// post-shutdown announcement pays neither allocation nor serialization.
+fn sendAnnouncement(self: *ClientChannel, method: []const u8, message: anytype) error{OutOfMemory}!void {
+    if (self.transport == null) return;
     if (self.gate) |gate| {
         if (gate.load(.acquire)) {
-            log.debug("dropping client-bound message after shutdown: {s}", .{json_message});
+            log.debug("dropping client-bound message after shutdown: {s}", .{method});
             return;
         }
     }
-    try self.writeFrame(json_message);
+    const json_message = try self.stringify(message);
+    defer self.allocator.free(json_message);
+    self.writeFrame(json_message) catch |err| log.err("failed to write message: {}", .{err});
 }
 
 /// Responses: never dropped — the gate governs announcements only.
-fn sendResponse(self: *ClientChannel, message: anytype) (std.mem.Allocator.Error || lsp.Transport.WriteError)!void {
+fn sendResponse(self: *ClientChannel, message: anytype) error{OutOfMemory}!void {
+    if (self.transport == null) return;
     const json_message = try self.stringify(message);
     defer self.allocator.free(json_message);
-    try self.writeFrame(json_message);
+    self.writeFrame(json_message) catch |err| log.err("failed to write message: {}", .{err});
 }
 
 fn stringify(self: *ClientChannel, message: anytype) std.mem.Allocator.Error![]u8 {
@@ -117,10 +131,87 @@ fn stringify(self: *ClientChannel, message: anytype) std.mem.Allocator.Error![]u
     );
 }
 
-fn writeFrame(self: *ClientChannel, json_message: []const u8) lsp.Transport.WriteError!void {
+fn writeFrame(self: *ClientChannel, json_message: []const u8) !void {
     const transport = self.transport orelse return;
     // A client-bound frame is written atomically or not at all: the write is
     // not a cancel point (`lsp.Transport` recommends the uncancelable
-    // variant for this).
+    // variant for this), so `error.Canceled` is not part of the inferred set.
     try transport.writeJsonMessageUncancelable(self.io, json_message);
+}
+
+const FakeTransport = struct {
+    transport: lsp.Transport,
+    writes: usize = 0,
+
+    const vtable: lsp.Transport.VTable = .{
+        .readJsonMessage = &neverRead,
+        .writeJsonMessage = &write,
+    };
+
+    fn neverRead(_: *lsp.Transport, _: std.Io, _: std.mem.Allocator) lsp.Transport.ReadError![]u8 {
+        return error.EndOfStream;
+    }
+
+    fn write(transport: *lsp.Transport, _: std.Io, _: []const u8) lsp.Transport.WriteError!void {
+        const self: *FakeTransport = @ptrCast(@alignCast(transport));
+        self.writes += 1;
+    }
+};
+
+/// A payload that records whether it was serialized; its presence is the
+/// observation point for "was `stringify` called?".
+const StringifyProbe = struct {
+    calls: *usize,
+
+    pub fn jsonStringify(self: @This(), jws: anytype) !void {
+        self.calls.* += 1;
+        try jws.write(null);
+    }
+};
+
+test "channel - closed gate drops before stringifying" {
+    var fake: FakeTransport = .{ .transport = .{ .vtable = &FakeTransport.vtable } };
+    var gate: std.atomic.Value(bool) = .init(true);
+    var channel: ClientChannel = .{
+        .io = std.testing.io,
+        .allocator = std.testing.allocator,
+        .transport = &fake.transport,
+        .gate = &gate,
+    };
+
+    var calls: usize = 0;
+    try channel.notify("window/showMessage", StringifyProbe{ .calls = &calls });
+
+    try std.testing.expectEqual(@as(usize, 0), calls);
+    try std.testing.expectEqual(@as(usize, 0), fake.writes);
+}
+
+test "channel - missing transport skips stringify" {
+    var channel: ClientChannel = .{
+        .io = std.testing.io,
+        .allocator = std.testing.allocator,
+    };
+
+    var calls: usize = 0;
+    try channel.respond(.{ .number = 1 }, StringifyProbe{ .calls = &calls });
+
+    try std.testing.expectEqual(@as(usize, 0), calls);
+}
+
+test "channel - raw announcement checks the gate" {
+    var fake: FakeTransport = .{ .transport = .{ .vtable = &FakeTransport.vtable } };
+    var gate: std.atomic.Value(bool) = .init(true);
+    var channel: ClientChannel = .{
+        .io = std.testing.io,
+        .allocator = std.testing.allocator,
+        .transport = &fake.transport,
+        .gate = &gate,
+    };
+
+    channel.rawAnnouncement("{}");
+    try std.testing.expectEqual(@as(usize, 0), fake.writes);
+
+    gate.store(false, .release);
+    channel.rawAnnouncement("{}");
+    try std.testing.expectEqual(@as(usize, 1), fake.writes);
 }

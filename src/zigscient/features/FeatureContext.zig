@@ -19,11 +19,9 @@ const offsets = @import("../util/offsets.zig");
 const FeatureContext = @This();
 const types = @import("lsp").types;
 
-/// Errors a feature may return to the LSP dispatcher.
-///
-/// This lives with the feature boundary rather than on `Server` so feature
-/// modules can be implemented without importing the server.
-pub const Error = error{
+/// Protocol errors that map to a JSON-RPC error response. Shared by the
+/// feature return set and the server's error-reporting subset.
+const ProtocolErrors = error{
     ParseError,
     InvalidRequest,
     MethodNotFound,
@@ -57,7 +55,18 @@ pub const Error = error{
     /// The client has canceled a request and a server as detected
     /// the cancel.
     RequestCancelled,
-} || std.mem.Allocator.Error || std.Io.Cancelable;
+};
+
+/// Errors a feature may return to the LSP dispatcher.
+///
+/// This lives with the feature boundary rather than on `Server` so feature
+/// modules can be implemented without importing the server.
+pub const Error = ProtocolErrors || std.mem.Allocator.Error || std.Io.Cancelable;
+
+/// The subset of `Error` that maps to a JSON-RPC error response:
+/// `error.Canceled` is handled before reporting (a cancelled task unwinds
+/// without writing).
+pub const ReportedError = ProtocolErrors || std.mem.Allocator.Error;
 
 /// I/O implementation used for filesystem and child-process work.
 io: std.Io,
@@ -74,8 +83,8 @@ diagnostics_collection: *DiagnosticsCollection,
 progress: *Progress,
 /// The request's cancel token, registered by the reader lane for
 /// every `.concurrent` request; `null` when the request has no
-/// token (background jobs, direct driver calls). Arena-owned:
-/// valid exactly for the duration of the handler call.
+/// token (background jobs, direct driver calls). Table-owned; valid for
+/// the duration of the handler call (removed when the message finishes).
 cancel_token: ?*cancel.Token = null,
 
 /// Returns the open document for `uri`, if any.

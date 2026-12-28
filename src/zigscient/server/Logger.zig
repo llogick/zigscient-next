@@ -11,8 +11,10 @@ const scope_colon = "{s:>13}: ";
 
 level: std.log.Level = if (builtin.mode == .debug) .debug else .info,
 
-/// Log messages with the LSP 'window/logMessage' message.
-lsp_transport: ?*ls_kit.lsp.Transport = null,
+/// Log messages with the LSP 'window/logMessage' message through the channel,
+/// so the write gate and the uncancelable write have one chokepoint. Null
+/// disables the LSP mirror.
+lsp_channel: ?*ls_kit.ClientChannel = null,
 /// Log messages to stderr.
 dump_to_stderr: bool = true,
 
@@ -60,7 +62,7 @@ pub fn log(
     const buffer = std.heap.page_allocator.alloc(u8, body_len * 6 + json_allowance) catch return;
     defer std.heap.page_allocator.free(buffer);
 
-    if (self.lsp_transport) |transport| {
+    if (self.lsp_channel) |channel| {
         const lsp_message_type: ls_kit.lsp.types.window.MessageType = switch (level) {
             .err => .Error,
             .warn => .Warning,
@@ -68,10 +70,7 @@ pub fn log(
             .debug => .Debug,
         };
         const json_message = ls_kit.lsp.bufPrintLogMessage(buffer, lsp_message_type, lsp_format, fmt_args);
-        transport.writeJsonMessage(io, json_message) catch |err| switch (err) {
-            error.Canceled => unreachable,
-            else => {},
-        };
+        channel.rawAnnouncement(json_message);
     }
 
     if (@backingInt(level) > @backingInt(self.level)) return;
