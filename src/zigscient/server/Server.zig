@@ -442,9 +442,9 @@ pub fn loop(server: *Server) LoopError!void {
         // work and then reporting `InvalidRequest`.
         if (server.validateMessage(inbound.message)) |_| {
             // Cancellation verdict before dispatch: a request cancelled at
-            // receipt is answered without spawning the task — the loop-only
-            // table could not cover this, because the cancel notification
-            // would sit behind the same drain.
+            // receipt is answered without spawning the task — a loop-only
+            // table could not cover this, because the request would sit
+            // behind the same drain before its token existed.
             if (inbound.token) |token| {
                 if (token.isCancelled()) {
                     loop_log.debug("skipping {f}: cancelled before dispatch", .{fmtMessage(inbound.message)});
@@ -602,17 +602,22 @@ fn readerLoop(server: *Server, queue: *std.Io.Queue(Entry)) LoopError!void {
         const message = try parseMessage(arena.allocator(), json);
 
         // Apply the cancel at receipt — the lane's one non-read mutation
-        // (recorded in `server-loop-semantics.md` §1/§7.4). The notification
-        // is still enqueued: the handler re-applies it idempotently, so
-        // the verdict never depends on lane timing and the loop still sees the
-        // notification in receive order. Cancelling an unknown or finished id
-        // is a no-op.
+        // (recorded in `server-loop-semantics.md` §1/§7.4) — and consume the
+        // notification. The id lookup is only unambiguous now: once the
+        // request it cancels has been answered its id may be reused, so any
+        // later apply by id (a delayed handler or a queue walk) could cancel
+        // the wrong request. The notification has no response and no other
+        // effect, so consuming it here is complete. Cancelling an unknown or
+        // finished id is a no-op.
         if (message == .notification and message.notification.params == .@"$/cancelRequest") {
             server.cancel_table.cancel(message.notification.params.@"$/cancelRequest".id);
             // No logging here: this lane is the only stdin reader, and a
             // transport write that blocks (full stdout pipe) between frame
             // reads would delay every later cancel flag. The loop thread's
             // verdict logs prove application.
+            arena.deinit();
+            server.allocator.free(json);
+            continue;
         }
 
         // Register at read time — after the mandatory lane there is exactly one reader,

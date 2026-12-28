@@ -1,13 +1,16 @@
 //! In-flight request cancellation.
 //!
-//! `$/cancelRequest` is applied at receipt by the reader lane and re-applied
-//! idempotently by its handler, so the verdict never depends on lane timing:
-//! the lane applies the cancel flag and enqueues the notification, the handler
-//! re-applies it, so the loop and workers can check the flag without racing
-//! the lane. The table is the only shared cancel state: `Server` owns one
-//! instance, the lane writes it, the loop and workers read it. No futures, no
-//! reaper, no second thread — the JSON-RPC id is the only stable handle and
-//! one atomic bit is all the signal needed.
+//! `$/cancelRequest` is applied at receipt by the reader lane, exactly once, in
+//! receive order, and the notification is consumed there — it is never
+//! enqueued or dispatched. The table is the only shared cancel state: `Server`
+//! owns one instance, the lane writes it, the loop and workers read it and
+//! remove entries. No futures, no reaper, no second thread — the JSON-RPC id is
+//! the only stable handle and one atomic bit is all the signal needed.
+//!
+//! The apply is single-shot on purpose: the id-only `CancelParams` is only
+//! unambiguous at the instant the cancel is read, before a later request can
+//! reuse the id of a request that was already answered (ABA). Re-applying the
+//! cancel by id later would target whichever request owns the id then.
 //!
 //! Lifetime: the table owns each token, including a table-allocator copy of a
 //! string id. `remove` frees the token and that copy; the message arena owns
@@ -40,10 +43,9 @@ pub const Token = struct {
     /// A comptime string literal from the registry; logging and table dumps
     /// only.
     method: []const u8,
-    /// The only signal. Set by the lane at receipt and re-applied by
-    /// the notification handler (idempotent); read by the loop before
-    /// dispatch and by the worker after the handler, before the
-    /// response write.
+    /// The only signal. Set by the lane at receipt, exactly once (the
+    /// notification is consumed there); read by the loop before dispatch and
+    /// by the worker after the handler, before the response write.
     cancelled: std.atomic.Value(bool) = .init(false),
 
     pub fn isCancelled(self: *const Token) bool {
@@ -163,12 +165,12 @@ pub const Table = struct {
     }
 };
 
-/// `$/cancelRequest`: the lane already applied the cancel at receipt;
-/// this re-applies it so the verdict never depends on lane timing, and keeps
-/// the notification in receive order like every other message. Idempotent.
-pub fn cancelRequestHandler(server: *Server, _: std.mem.Allocator, params: types.CancelParams) Server.Error!void {
-    server.cancel_table.cancel(params.id);
-}
+/// `$/cancelRequest`: the reader lane applies the cancel at receipt and
+/// consumes the notification, so this handler is never dispatched in
+/// production. The registry entry stays so malformed params still fail the
+/// lane's typed parse; the handler is a no-op because a delayed re-apply by id
+/// could cancel a later request that reused the id (ABA).
+pub fn cancelRequestHandler(_: *Server, _: std.mem.Allocator, _: types.CancelParams) Server.Error!void {}
 
 test "table - register, cancel, remove" {
     var table = Table.init(std.testing.io, std.testing.allocator);
@@ -211,6 +213,26 @@ test "table - duplicate id overwrites; a stale remove is a no-op" {
     // The live slot still finds its token through its own id copy.
     table.remove(second);
     try std.testing.expectEqual(@as(usize, 0), table.count());
+}
+
+test "handler - a delayed cancel notification does not target a reused id" {
+    // The lane resolves a cancel once, at receipt, and never dispatches the
+    // notification. Re-applying it later by id would cancel a new request that
+    // reused the id of the completed one (ABA).
+    var server: Server = undefined;
+    server.cancel_table = Table.init(std.testing.io, std.testing.allocator);
+    defer server.cancel_table.deinit();
+
+    const id: ID = .{ .number = 42 };
+    const first = server.cancel_table.register(id, "textDocument/hover").?;
+    server.cancel_table.cancel(id);
+    try std.testing.expect(first.isCancelled());
+    server.cancel_table.remove(first);
+
+    const reused = server.cancel_table.register(id, "textDocument/definition").?;
+    try cancelRequestHandler(&server, std.testing.allocator, .{ .id = id });
+    try std.testing.expect(!reused.isCancelled());
+    server.cancel_table.remove(reused);
 }
 
 test "table - numeric and string ids do not collide" {

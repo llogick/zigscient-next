@@ -867,10 +867,15 @@ test "initialized - handler failure still publishes initialized_observed" {
 const CancelDrainProbe = struct {
     harness: *LoopHarness,
     spawn_failed: bool = false,
+    cancel_dispatched: bool = false,
 
     fn onDispatch(ctx: *anyopaque, event: DispatchEvent) void {
         const self: *CancelDrainProbe = @ptrCast(@alignCast(ctx));
         const name = methodName(event) orelse return;
+        if (std.mem.eql(u8, name, "$/cancelRequest")) {
+            self.cancel_dispatched = true;
+            return;
+        }
         if (!std.mem.eql(u8, name, "workspace/didChangeWatchedFiles")) return;
         self.harness.server.wait_group.concurrent(self.harness.io, work, .{self}) catch {
             self.spawn_failed = true;
@@ -904,13 +909,14 @@ const cancel_request_json =
 // queued hovers before they can be answered — correct teardown behavior, but
 // not what this test measures.
 //
-// Teeth: disable the lane-side apply and the cancelled hover is popped
-// after the drain and spawned before the queued cancel notification is handled,
-// so the counter is 2 and this fails even if the post-handler verdict happens
-// to win the response race. Remove the loop-side verdict alone and the
-// cancelled hover is spawned: the counter is 2, and its response is decided by
-// the race the counter was added to pin down. Remove the reporter's removal
-// and the control's token leaks into `destroy`'s teardown assertion.
+// Teeth: disable the lane-side apply and the cancelled hover is popped after
+// the drain and spawned, so the counter is 2 and this fails even if the
+// post-handler verdict happens to win the response race. Enqueue the cancel
+// notification again and `cancel_dispatched` fails. Remove the loop-side
+// verdict alone and the cancelled hover is spawned: the counter is 2, and its
+// response is decided by the race the counter was added to pin down. Remove
+// the reporter's removal and the control's token leaks into `destroy`'s
+// teardown assertion.
 test "loop - a request cancelled at receipt is answered without being dispatched" {
     const harness = try LoopHarness.init();
     defer harness.deinit();
@@ -932,6 +938,7 @@ test "loop - a request cancelled at receipt is answered without being dispatched
     try harness.run();
 
     try std.testing.expect(!probe.spawn_failed);
+    try std.testing.expect(!probe.cancel_dispatched);
     try std.testing.expectEqual(ls_kit.Server.Status.exiting_failure, harness.server.status);
 
     // Only the control hover was spawned: the cancelled one was skipped on the
@@ -976,6 +983,88 @@ test "loop - a request cancelled at receipt is answered without being dispatched
         @as(usize, 0),
         try harness.countByMethod("textDocument/publishDiagnostics"),
     );
+}
+
+// ABA id reuse: the cancel for the first id-42 hover is resolved at receipt
+// and must not be re-applied when the client reuses id 42 for a second hover.
+// Two serialized sentinels bound the lane timing: the first lets the lane read
+// the first hover, its cancel, and the reused-id hover; the second forces any
+// queued cancel-notification handler to run before the loop pops the reuse. A
+// delayed re-apply would cancel the reused id during the second drain.
+test "loop - a reused id is not cancelled by an earlier cancel notification" {
+    const harness = try LoopHarness.init();
+    defer harness.deinit();
+
+    var probe: CancelDrainProbe = .{ .harness = harness };
+    harness.server.test_hooks.on_dispatch = &CancelDrainProbe.onDispatch;
+    harness.server.test_hooks.on_dispatch_ctx = &probe;
+
+    try harness.enqueue(initialize_json);
+    try harness.enqueue(initialized_json);
+    try harness.enqueue(did_change_watched_files_json);
+    try harness.enqueue(cancel_hover_json);
+    try harness.enqueue(cancel_request_json);
+    try harness.enqueue(did_change_watched_files_json);
+    try harness.enqueue(cancel_hover_json);
+    try harness.enqueue(exit_json);
+
+    try harness.run();
+
+    try std.testing.expect(!probe.spawn_failed);
+    try std.testing.expect(!probe.cancel_dispatched);
+
+    // Both requests answer with id 42: the first is the owed cancellation, the
+    // reused id must answer normally.
+    var responses: [2]usize = undefined;
+    var found: usize = 0;
+    for (0..harness.outboundCount()) |index| {
+        var parsed = try std.json.parseFromSlice(
+            std.json.Value,
+            harness.allocator,
+            harness.outbound(index),
+            .{},
+        );
+        defer parsed.deinit();
+        const object = switch (parsed.value) {
+            .object => |object| object,
+            else => continue,
+        };
+        const response_id = object.get("id") orelse continue;
+        switch (response_id) {
+            .integer => |value| if (value == 42) {
+                if (found < responses.len) responses[found] = index;
+                found += 1;
+            },
+            else => {},
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 2), found);
+
+    var first = try std.json.parseFromSlice(
+        std.json.Value,
+        harness.allocator,
+        harness.outbound(responses[0]),
+        .{},
+    );
+    defer first.deinit();
+    const error_object = first.value.object.get("error") orelse
+        return error.MissingErrorObject;
+    const code = error_object.object.get("code") orelse
+        return error.MissingErrorCode;
+    try std.testing.expectEqual(
+        @as(i64, @backingInt(ls_kit.lsp.types.LSPErrorCodes.RequestCancelled)),
+        code.integer,
+    );
+
+    var second = try std.json.parseFromSlice(
+        std.json.Value,
+        harness.allocator,
+        harness.outbound(responses[1]),
+        .{},
+    );
+    defer second.deinit();
+    try std.testing.expect(second.value.object.contains("result"));
+    try std.testing.expect(!second.value.object.contains("error"));
 }
 
 // The task-start cancellation verdict at the seam: a cancel landing mid-flight

@@ -106,10 +106,11 @@ pub const all = [_]Method{
     .{ .name = "textDocument/selectionRange", .kind = .request, .dispatch = .concurrent, .scope = .feature, .Module = selection_range, .func = "selectionRangeHandler" },
 
     // notifications
-    // `.concurrent` so the handler re-applies the cancel in a worker;
-    // the lane already applied it at receipt. The generated `CancelParams` has
-    // only `id`, so no method-match guard exists (documented residual: ABA id
-    // reuse).
+    // The reader lane applies this at receipt and consumes it (never
+    // dispatched); the typed entry stays so malformed params still fail the
+    // lane's parse. The generated `CancelParams` has only `id`, so the apply
+    // must happen at receipt — a later re-apply by id would hit a reused id
+    // (ABA).
     .{ .name = "$/cancelRequest", .kind = .notification, .dispatch = .concurrent, .Module = cancel, .func = "cancelRequestHandler" },
     .{ .name = "initialized", .kind = .notification, .dispatch = .serialized, .Module = lifecycle, .func = "initializedHandler" },
     .{ .name = "exit", .kind = .notification, .dispatch = .serialized, .Module = lifecycle, .func = "exitHandler" },
