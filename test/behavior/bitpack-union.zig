@@ -106,7 +106,6 @@ fn testFlagsInBitpackUnionAtOffset() !void {
 test "bitpack union in bitpack struct" {
     if (builtin.zig_backend == .stage2_aarch64) return error.SkipZigTest;
     if (builtin.zig_backend == .stage2_riscv64) return error.SkipZigTest;
-    if (builtin.cpu.arch.isSpirv()) return error.SkipZigTest;
 
     try testBitpackUnionInBitpackStruct();
     try comptime testBitpackUnionInBitpackStruct();
