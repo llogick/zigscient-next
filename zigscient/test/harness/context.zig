@@ -1,15 +1,15 @@
 const std = @import("std");
 const assert = std.safety.assert;
-const ls_kit = @import("ls-kit");
+const kit = @import("kit");
 const builtin = @import("builtin");
 const test_options = @import("test_options");
 
-const types = ls_kit.lsp.types;
+const types = kit.lsp.types;
 
 const io = std.testing.io;
 const allocator = std.testing.allocator;
 
-const default_settings: ls_kit.settings_helpers.UnresolvedSettings = .{
+const default_settings: kit.settings_helpers.UnresolvedSettings = .{
     .semantic_tokens = .full,
     .prefer_ast_check_as_child_process = false,
     .inlay_hints_exclude_single_argument = false,
@@ -17,9 +17,9 @@ const default_settings: ls_kit.settings_helpers.UnresolvedSettings = .{
 };
 
 var cached_settings_arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
-var cached_settings_manager: ?ls_kit.settings.Manager = null;
+var cached_settings_manager: ?kit.settings.Manager = null;
 
-fn ensureSettingsManager() !*ls_kit.settings.Manager {
+fn ensureSettingsManager() !*kit.settings.Manager {
     if (cached_settings_manager == null) {
         var settings = default_settings;
         defer if (builtin.target.os.tag != .wasi) {
@@ -37,7 +37,7 @@ fn ensureSettingsManager() !*ls_kit.settings.Manager {
 
         const environ_map = try cached_settings_arena.allocator().create(std.process.Environ.Map);
         environ_map.* = .init(std.testing.failing_allocator);
-        var settings_manager: ls_kit.settings.Manager = try .init(io, cached_settings_arena.allocator(), environ_map, null);
+        var settings_manager: kit.settings.Manager = try .init(io, cached_settings_arena.allocator(), environ_map, null);
         try settings_manager.setSettings(.frontend, &settings);
         _ = try settings_manager.resolveSettings(cached_settings_arena.allocator());
         cached_settings_manager = settings_manager;
@@ -48,8 +48,8 @@ fn ensureSettingsManager() !*ls_kit.settings.Manager {
 /// Creates a server wired to the shared test settings but using `server_io`
 /// for server and document-store operations. Tests use this to exercise
 /// concurrency limits without changing the process-wide `std.testing.io`.
-pub fn createServerWithIo(server_io: std.Io, transport: ?*ls_kit.lsp.Transport) !*ls_kit.Server {
-    const server: *ls_kit.Server = try .create(.{
+pub fn createServerWithIo(server_io: std.Io, transport: ?*kit.lsp.Transport) !*kit.Server {
+    const server: *kit.Server = try .create(.{
         .io = server_io,
         .allocator = allocator,
         .transport = transport,
@@ -69,12 +69,12 @@ pub fn createServerWithIo(server_io: std.Io, transport: ?*ls_kit.lsp.Transport) 
 /// Creates a server wired to the shared, process-wide test settings, without
 /// driving any lifecycle messages. The caller owns the returned server and must
 /// call `destroy`; the settings manager is cached for the whole test binary.
-pub fn createServer(transport: ?*ls_kit.lsp.Transport) !*ls_kit.Server {
+pub fn createServer(transport: ?*kit.lsp.Transport) !*kit.Server {
     return createServerWithIo(io, transport);
 }
 
 pub const Context = struct {
-    server: *ls_kit.Server,
+    server: *kit.Server,
     arena: std.heap.ArenaAllocator,
     file_id: u32 = 0,
 
@@ -117,7 +117,7 @@ pub const Context = struct {
                 fmt,
                 .{ self.file_id, options.mode },
             );
-            break :uri try ls_kit.uri_util.fromPath(self.arena.allocator(), path);
+            break :uri try kit.uri_util.fromPath(self.arena.allocator(), path);
         };
 
         const params: types.TextDocument.DidOpenParams = .{

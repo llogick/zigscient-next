@@ -13,10 +13,10 @@
 //! blocking.
 
 const std = @import("std");
-const ls_kit = @import("ls-kit");
+const kit = @import("kit");
 const context = @import("context.zig");
 
-const lsp = ls_kit.lsp;
+const lsp = kit.lsp;
 
 pub const TestTransport = struct {
     transport: lsp.Transport,
@@ -108,7 +108,7 @@ pub const TestTransport = struct {
 /// One server, one `loop` call. Allocate with `init` (the server stores a
 /// pointer to the transport, so the harness must not move).
 pub const LoopHarness = struct {
-    server: *ls_kit.Server,
+    server: *kit.Server,
     transport: TestTransport,
     /// Arena for test-owned allocations, mirroring `harness.Context`.
     arena: std.heap.ArenaAllocator,

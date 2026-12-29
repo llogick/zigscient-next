@@ -1,11 +1,11 @@
 const std = @import("std");
-const ls_kit = @import("ls-kit");
+const kit = @import("kit");
 const testing = @import("../harness/testing.zig");
 
 const Context = @import("../harness/context.zig").Context;
 
-const types = ls_kit.lsp.types;
-const offsets = ls_kit.offsets;
+const types = kit.lsp.types;
+const offsets = kit.offsets;
 
 const allocator: std.mem.Allocator = std.testing.allocator;
 
@@ -1444,7 +1444,7 @@ fn testHoverWithOptions(
 
     analyser.max_conditional_combos = options.max_conditional_combos;
 
-    const response = try ls_kit.hover.hover(
+    const response = try kit.hover.hover(
         &ctx.server.document_store,
         &analyser,
         arena,

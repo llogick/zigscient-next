@@ -1,13 +1,13 @@
 const std = @import("std");
-const ls_kit = @import("ls-kit");
+const kit = @import("kit");
 const testing = @import("../harness/testing.zig");
 
 const helper = @import("../harness/helper.zig");
 const Context = @import("../harness/context.zig").Context;
 const ErrorBuilder = @import("../harness/ErrorBuilder.zig");
 
-const types = ls_kit.lsp.types;
-const offsets = ls_kit.offsets;
+const types = kit.lsp.types;
+const offsets = kit.offsets;
 
 const allocator: std.mem.Allocator = std.testing.allocator;
 
@@ -178,7 +178,7 @@ fn testDiagnostics(
     context.server.settings_manager.settings.highlight_global_var_declarations = options.highlight_global_var_declarations;
     context.server.client_capabilities.supports_code_action_fixall = options.autofix;
     context.server.client_capabilities.supports_publish_diagnostics = true;
-    try ls_kit.diagnostics.generateDiagnostics(
+    try kit.diagnostics.generateDiagnostics(
         context.server.featureContext(context.arena.allocator()),
         context.server.document_store.getHandle(uri).?,
     );

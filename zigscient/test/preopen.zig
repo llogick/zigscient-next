@@ -1,7 +1,7 @@
 const std = @import("std");
-const ls_kit = @import("ls-kit");
+const kit = @import("kit");
 
-const Preopen = ls_kit.Preopen;
+const Preopen = kit.Preopen;
 const WorkspaceId = Preopen.WorkspaceId;
 
 fn workspaceId(value: u32) WorkspaceId {

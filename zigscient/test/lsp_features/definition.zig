@@ -1,13 +1,13 @@
 const std = @import("std");
 const assert = std.safety.assert;
-const ls_kit = @import("ls-kit");
+const kit = @import("kit");
 
 const helper = @import("../harness/helper.zig");
 const Context = @import("../harness/context.zig").Context;
 const ErrorBuilder = @import("../harness/ErrorBuilder.zig");
 
-const types = ls_kit.lsp.types;
-const offsets = ls_kit.offsets;
+const types = kit.lsp.types;
+const offsets = kit.offsets;
 
 const allocator: std.mem.Allocator = std.testing.allocator;
 

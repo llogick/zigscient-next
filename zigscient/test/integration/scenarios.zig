@@ -6,7 +6,7 @@
 
 const std = @import("std");
 const zigscient = @import("zigscient");
-const ls_kit = @import("ls-kit");
+const kit = @import("kit");
 const client_mod = @import("client.zig");
 const transport_mod = @import("transport.zig");
 
@@ -61,14 +61,14 @@ pub fn createSettingsManager(
     toolchain: ToolchainPaths,
     argv0: []const u8,
     allocator: std.mem.Allocator,
-) anyerror!*ls_kit.settings.Manager {
+) anyerror!*kit.settings.Manager {
     const cwd = try std.process.currentPathAlloc(rtctx.io, allocator);
     const exe_path = if (std.fs.path.isAbsolute(argv0))
         argv0
     else
         try std.fs.path.resolveAlloc(allocator, &.{ cwd, argv0 });
 
-    var settings: ls_kit.settings_helpers.UnresolvedSettings = .{
+    var settings: kit.settings_helpers.UnresolvedSettings = .{
         .semantic_tokens = .full,
         .prefer_ast_check_as_child_process = false,
         .inlay_hints_exclude_single_argument = false,
@@ -80,8 +80,8 @@ pub fn createSettingsManager(
 
     const environ_map = try allocator.create(std.process.Environ.Map);
     environ_map.* = .init(std.testing.failing_allocator);
-    const manager = try allocator.create(ls_kit.settings.Manager);
-    manager.* = try ls_kit.settings.Manager.init(rtctx.io, allocator, environ_map, exe_path);
+    const manager = try allocator.create(kit.settings.Manager);
+    manager.* = try kit.settings.Manager.init(rtctx.io, allocator, environ_map, exe_path);
     try manager.setSettings(.frontend, &settings);
     _ = try manager.resolveSettings(allocator);
     return manager;

@@ -35,7 +35,7 @@
 //! recorded for default and Debug builds.
 
 const std = @import("std");
-const ls_kit = @import("ls-kit");
+const kit = @import("kit");
 
 const inspect_mod = @import("../inspect.zig");
 const scenarios_mod = @import("../scenarios.zig");
@@ -89,15 +89,15 @@ fn run(ctx: *Context) anyerror!void {
     }
 
     const fx = Fixture{
-        .main_uri = try ls_kit.uri_util.fromPath(alloc, try std.fs.path.join(alloc, &.{ ctx.workspace, "src", "main.zig" })),
+        .main_uri = try kit.uri_util.fromPath(alloc, try std.fs.path.join(alloc, &.{ ctx.workspace, "src", "main.zig" })),
         .main_src = main_src,
         .marker_line = marker_line,
-        .build_uri = try ls_kit.uri_util.fromPath(alloc, try std.fs.path.join(alloc, &.{ ctx.workspace, "build.zig" })),
-        .workspace_uri = try ls_kit.uri_util.fromPath(alloc, ctx.workspace),
+        .build_uri = try kit.uri_util.fromPath(alloc, try std.fs.path.join(alloc, &.{ ctx.workspace, "build.zig" })),
+        .workspace_uri = try kit.uri_util.fromPath(alloc, ctx.workspace),
     };
 
     const manager = try scenarios_mod.createSettingsManager(ctx.rtctx, ctx.toolchain, ctx.argv0, alloc);
-    const server = try ls_kit.Server.create(.{
+    const server = try kit.Server.create(.{
         .io = io,
         .allocator = ctx.rtctx.gpa,
         .transport = &ctx.transport.transport,
@@ -222,7 +222,7 @@ fn drive(
         "_ = std;",
         "_ = std;\n    _ = spike_error;",
     );
-    const Change = ls_kit.lsp.types.TextDocument.ContentChangeEvent;
+    const Change = kit.lsp.types.TextDocument.ContentChangeEvent;
     const change_params = .{
         .textDocument = .{ .uri = fx.main_uri, .version = 2 },
         .contentChanges = [_]Change{.{
@@ -298,7 +298,7 @@ fn nested(value: std.json.Value, keys: []const []const u8) ?std.json.Value {
     return cur;
 }
 
-fn runLoop(server: *ls_kit.Server, err_out: *?anyerror) void {
+fn runLoop(server: *kit.Server, err_out: *?anyerror) void {
     server.loop() catch |err| {
         err_out.* = err;
     };

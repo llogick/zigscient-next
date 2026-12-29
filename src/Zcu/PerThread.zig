@@ -488,17 +488,17 @@ pub fn updateFile(
     };
     defer source_file.close(io);
 
-    const lsp_doc = try file.getOrLoadLspDocHandle(zcu);
-    if (lsp_doc) |doc| {
+    const kit_doc = try file.getOrLoadKitDocHandle(zcu);
+    if (kit_doc) |doc| {
         file.owned_by_comp = false;
-        doc.computed_data.lock.lockUncancelable(zcu.lsp_document_store.?.io);
-        defer doc.computed_data.lock.unlock(zcu.lsp_document_store.?.io);
-        doc.computed_data.build = zcu.comp.lsp_comp_build;
+        doc.computed_data.lock.lockUncancelable(zcu.kit_document_store.?.io);
+        defer doc.computed_data.lock.unlock(zcu.kit_document_store.?.io);
+        doc.computed_data.build = zcu.comp.kit_comp_build;
     }
 
     var stat = try source_file.stat(io);
 
-    if (lsp_doc) |doc| {
+    if (kit_doc) |doc| {
         if (doc.mtime.nanoseconds != 0) stat.mtime = doc.mtime;
     }
 
@@ -649,7 +649,7 @@ pub fn updateFile(
         if (stat.size > std.math.maxInt(u32))
             return error.FileTooBig;
 
-        const source = if (lsp_doc) |doc| doc.tree.source else src: {
+        const source = if (kit_doc) |doc| doc.tree.source else src: {
             const src = try gpa.allocSentinel(u8, @intCast(stat.size), 0);
             var source_fr = source_file.reader(io, &.{});
             source_fr.size = stat.size;
@@ -659,16 +659,16 @@ pub fn updateFile(
             };
             break :src src;
         };
-        defer if (lsp_doc == null and file.source == null) gpa.free(source);
+        defer if (kit_doc == null and file.source == null) gpa.free(source);
 
         file.source = source;
 
-        if (lsp_doc != null) file.owned_by_comp = false;
+        if (kit_doc != null) file.owned_by_comp = false;
 
         var timer = comp.startTimer();
 
         // Any potential AST errors are converted to ZIR errors when we run AstGen/ZonGen.
-        file.tree = if (lsp_doc) |lsps_f| lsps_f.tree else try Ast.parse(gpa, source, .{ .mode = file.getMode() });
+        file.tree = if (kit_doc) |kit_f| kit_f.tree else try Ast.parse(gpa, source, .{ .mode = file.getMode() });
 
         if (timer.finish(io)) |ns_parse| {
             comp.mutex.lockUncancelable(io);
@@ -1505,19 +1505,19 @@ pub fn ensureTypeLayoutUpToDate(
         .success = !new_failed,
     } });
 
-    if (new_failed) return error.AnalysisFail else if (zcu.lsp_document_store != null) blk: {
+    if (new_failed) return error.AnalysisFail else if (zcu.kit_document_store != null) blk: {
         const uri = file.uri_slice orelse break :blk;
         const zir = file.zir orelse break :blk;
         const src_loc = ty.srcLocOrNull(zcu) orelse break :blk;
         const resolved = src_loc.baseline.inst.resolveFull(&zcu.intern_pool) orelse break :blk;
-        const ds = zcu.lsp_document_store.?;
+        const ds = zcu.kit_document_store.?;
         const src_node = Zir.getTypeDeclSrcNode(zir, resolved.inst) orelse break :blk;
-        const lsp_doc = ds.getHandle(uri) orelse break :blk;
-        const compilation_id = comp.lsp_compilation_id orelse break :blk;
-        lsp_doc.computed_data.lock.lockUncancelable(comp.io);
-        defer lsp_doc.computed_data.lock.unlock(comp.io);
-        lsp_doc.computed_data.build = comp.lsp_comp_build;
-        try lsp_doc.computed_data.type_decls.put(
+        const kit_doc = ds.getHandle(uri) orelse break :blk;
+        const compilation_id = comp.kit_compilation_id orelse break :blk;
+        kit_doc.computed_data.lock.lockUncancelable(comp.io);
+        defer kit_doc.computed_data.lock.unlock(comp.io);
+        kit_doc.computed_data.build = comp.kit_comp_build;
+        try kit_doc.computed_data.type_decls.put(
             ds.allocator,
             src_node,
             .{ .ty = ty, .tid = pt.tid, .compilation_id = compilation_id },
@@ -2370,7 +2370,7 @@ fn analyzeFuncBody(
     const ies_outdated = !func.analysisUnordered(ip).inferred_error_set or
         func.resolvedErrorSetUnordered(ip) != old_resolved_ies;
 
-    if (zcu.lsp_document_store) |lsp_doc_store| blk: {
+    if (zcu.kit_document_store) |kit_doc_store| blk: {
         const nav = ip.getNav(func.owner_nav);
         const inst_info = nav.srcInst(ip).resolveFull(ip) orelse break :blk;
         const file = zcu.fileByIndex(inst_info.file);
@@ -2379,12 +2379,12 @@ fn analyzeFuncBody(
         if (zir.instructions.get(@backingInt(inst_info.inst)).tag != .declaration) break :blk;
         const zir_decl = zir.getDeclaration(inst_info.inst);
         const src_node = zir_decl.src_node;
-        const lsp_doc = lsp_doc_store.getHandle(uri) orelse break :blk;
-        const compilation_id = zcu.comp.lsp_compilation_id orelse break :blk;
-        lsp_doc.computed_data.lock.lockUncancelable(lsp_doc_store.io);
-        defer lsp_doc.computed_data.lock.unlock(lsp_doc_store.io);
-        const gop = try lsp_doc.computed_data.air.getOrPut(lsp_doc_store.allocator, src_node);
-        if (gop.found_existing) gop.value_ptr.air.deinit(lsp_doc_store.allocator);
+        const kit_doc = kit_doc_store.getHandle(uri) orelse break :blk;
+        const compilation_id = zcu.comp.kit_compilation_id orelse break :blk;
+        kit_doc.computed_data.lock.lockUncancelable(kit_doc_store.io);
+        defer kit_doc.computed_data.lock.unlock(kit_doc_store.io);
+        const gop = try kit_doc.computed_data.air.getOrPut(kit_doc_store.allocator, src_node);
+        if (gop.found_existing) gop.value_ptr.air.deinit(kit_doc_store.allocator);
         gop.value_ptr.air = air;
         gop.value_ptr.tid = pt.tid;
         gop.value_ptr.compilation_id = compilation_id;

@@ -48,10 +48,10 @@ const debugLogScopeEnabled = @import("main.zig").debugLogScopeEnabled;
 
 pub const Config = @import("Compilation/Config.zig");
 
-/// Generation of an LSP build slot's compilation. It is defined alongside
-/// `Build` in `ls-kit` so the compiler and cached document data agree on the
+/// Generation of a kit build slot's compilation. It is defined alongside
+/// `Build` in `kit` so the compiler and cached document data agree on the
 /// identity of one compilation incarnation without a new module cycle.
-pub const CompilationId = @import("ls-kit").BldDoc.CompilationId;
+pub const CompilationId = @import("kit").BldDoc.CompilationId;
 
 /// General-purpose allocator. Used for both temporary and long-term storage.
 gpa: Allocator,
@@ -260,10 +260,10 @@ emit_cabir: ?[]const u8,
 /// Cwd-relative if `cache_use == .none`. Otherwise, relative to our subdirectory in the cache.
 emit_docs: ?[]const u8,
 
-lsp_comp_build: ?*@import("ls-kit").BldDoc.Build = null,
+kit_comp_build: ?*@import("kit").BldDoc.Build = null,
 /// Generation of the `Build` slot this compilation belongs to. Set when the
-/// compiler attaches to an LSP build; `null` for ordinary compilations.
-lsp_compilation_id: ?CompilationId = null,
+/// compiler attaches to a kit build; `null` for ordinary compilations.
+kit_compilation_id: ?CompilationId = null,
 
 const QueuedJobs = struct {
     compiler_rt_lib: bool,
@@ -1537,7 +1537,7 @@ pub const CreateOptions = struct {
 
     environ_map: *const std.process.Environ.Map,
 
-    lsp_document_store: ?*@import("ls-kit").DocumentStore = null,
+    kit_document_store: ?*@import("kit").DocumentStore = null,
 
     pub const Entry = link.File.OpenOptions.Entry;
 
@@ -2054,7 +2054,7 @@ pub fn create(gpa: Allocator, arena: Allocator, io: Io, diag: *CreateDiagnostic,
 
                 .anon_name_counter = 0,
 
-                .lsp_document_store = options.lsp_document_store,
+                .kit_document_store = options.kit_document_store,
             };
             break :blk zcu;
         } else blk: {
@@ -4960,7 +4960,7 @@ fn buildMingwCrtFile(comp: *Compilation, crt_file: mingw.CrtFile, prog_node: std
 }
 
 fn buildMingwImportLib(comp: *Compilation, lib_name: []const u8, is_prelink: bool, prog_node: std.Progress.Node) void {
-    if (comp.zcu != null and comp.zcu.?.lsp_document_store != null) return;
+    if (comp.zcu != null and comp.zcu.?.kit_document_store != null) return;
     const crt_file_path = mingw.buildImportLib(comp, lib_name, prog_node) catch |err| switch (err) {
         error.AlreadyReported => return,
         // TODO: This isn't actually true for self-hosted

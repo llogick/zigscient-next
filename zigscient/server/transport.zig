@@ -4,8 +4,8 @@
 //! logging lives in `ClientChannel`.
 
 const ClientChannel = @import("ClientChannel.zig");
-const ls_kit = @import("ls-kit");
-const lsp = ls_kit.lsp;
+const kit = @import("kit");
+const lsp = kit.lsp;
 const tracy = @import("tracy");
 
 pub fn sendToClientResponse(channel: *ClientChannel, id: lsp.JsonRPCMessage.ID, result: anytype) error{OutOfMemory}!void {

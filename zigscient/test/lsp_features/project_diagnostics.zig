@@ -15,7 +15,7 @@
 //! integration scenario's disarm round.
 
 const std = @import("std");
-const ls_kit = @import("ls-kit");
+const kit = @import("kit");
 
 const context = @import("../harness/context.zig");
 const TestTransport = @import("../harness/loop.zig").TestTransport;
@@ -28,7 +28,7 @@ const Outcome = enum { unexpected, out_of_memory, canceled };
 
 var outcome: Outcome = .unexpected;
 
-fn seamHook(comp: *ls_kit.compiler.Compilation) ls_kit.compiler.Compilation.UpdateError!void {
+fn seamHook(comp: *kit.compiler.Compilation) kit.compiler.Compilation.UpdateError!void {
     _ = comp;
     return switch (outcome) {
         .unexpected => error.Unexpected,
@@ -71,15 +71,15 @@ fn testRound(expected: Outcome, expect_canceled: bool) !void {
     // The failure paths touch the compilation only through `file_system_inputs`
     // (before the seam) and the seam itself; every other field stays untouched.
     var inputs: std.ArrayList(u8) = .empty;
-    var dummy: ls_kit.compiler.Compilation = undefined;
+    var dummy: kit.compiler.Compilation = undefined;
     dummy.file_system_inputs = &inputs;
-    const comp_id = ls_kit.BldDoc.CompilationId.next();
-    dummy.lsp_compilation_id = comp_id;
+    const comp_id = kit.BldDoc.CompilationId.next();
+    dummy.kit_compilation_id = comp_id;
 
-    var state: ls_kit.compiler.CompilationState = .{};
+    var state: kit.compiler.CompilationState = .{};
     state.project_root_path = "/nonexistent";
 
-    var build: ls_kit.BldDoc.Build = .{
+    var build: kit.BldDoc.Build = .{
         .state = &state,
         .compilation = &dummy,
         .compilation_id = comp_id,
@@ -88,11 +88,11 @@ fn testRound(expected: Outcome, expect_canceled: bool) !void {
     defer handle.computed_data.build = null;
 
     outcome = expected;
-    ls_kit.diagnostics.test_hooks.update = seamHook;
-    defer ls_kit.diagnostics.test_hooks.update = null;
+    kit.diagnostics.test_hooks.update = seamHook;
+    defer kit.diagnostics.test_hooks.update = null;
 
     const base = tt.outbound.items.len;
-    const call = ls_kit.diagnostics.generateProjectDiagnostics(server.featureContext(arena.allocator()), handle);
+    const call = kit.diagnostics.generateProjectDiagnostics(server.featureContext(arena.allocator()), handle);
     if (expect_canceled) {
         try std.testing.expectError(error.Canceled, call);
     } else {

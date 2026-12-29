@@ -8,18 +8,18 @@ const std = @import("std");
 const assert = std.safety.assert;
 const hooks_mod = @import("../hooks.zig");
 
-const ls_kit = @import("ls-kit");
+const kit = @import("kit");
 
-const lsp = ls_kit.lsp;
+const lsp = kit.lsp;
 const types = lsp.types;
-const capabilities = ls_kit.capabilities;
-const settings = ls_kit.settings;
-const DocumentStore = ls_kit.DocumentStore;
-const Asta = ls_kit.Asta;
-const offsets = ls_kit.offsets;
+const capabilities = kit.capabilities;
+const settings = kit.settings;
+const DocumentStore = kit.DocumentStore;
+const Asta = kit.Asta;
+const offsets = kit.offsets;
 const tracy = @import("tracy");
-const InternPool = ls_kit.asta.InternPool;
-const DiagnosticsCollection = ls_kit.DiagnosticsCollection;
+const InternPool = kit.asta.InternPool;
+const DiagnosticsCollection = kit.DiagnosticsCollection;
 const request_ids = @import("../util/request_ids.zig");
 const logkv = @import("../util/logkv.zig");
 const registry = @import("registry.zig");
@@ -32,7 +32,7 @@ const build_options = @import("build_options");
 const autofix = @import("../features/autofix.zig");
 const BuildOnSaveSupport = @import("../build_system_support/protocol.zig").BuildOnSaveSupport;
 
-const diagnostics_gen = ls_kit.diagnostics;
+const diagnostics_gen = kit.diagnostics;
 
 pub const Workspace = @import("Workspace.zig");
 const WorkspaceStore = @import("WorkspaceStore.zig");

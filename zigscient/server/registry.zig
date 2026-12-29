@@ -7,8 +7,8 @@
 const std = @import("std");
 const assert = std.safety.assert;
 
-const ls_kit = @import("ls-kit");
-const lsp = ls_kit.lsp;
+const kit = @import("kit");
+const lsp = kit.lsp;
 
 const cancel = @import("cancel.zig");
 const documents = @import("documents.zig");

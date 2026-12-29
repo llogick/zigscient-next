@@ -2,9 +2,9 @@ const std = @import("std");
 const assert = std.safety.assert;
 const builtin = @import("builtin");
 
-const ls_kit = @import("ls-kit");
+const kit = @import("kit");
 
-const offsets = ls_kit.offsets;
+const offsets = kit.offsets;
 
 const ErrorBuilder = @This();
 

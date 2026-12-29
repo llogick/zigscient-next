@@ -4,18 +4,18 @@
 
 const std = @import("std");
 const assert = std.safety.assert;
-const ls_kit = @import("ls-kit");
+const kit = @import("kit");
 const builtin = @import("builtin");
 
 const helper = @import("helper.zig");
 const ErrorBuilder = @import("ErrorBuilder.zig");
 
-const InternPool = ls_kit.asta.InternPool;
+const InternPool = kit.asta.InternPool;
 const Index = InternPool.Index;
 const Key = InternPool.Key;
-const Asta = ls_kit.Asta;
-const ast = ls_kit.ast;
-const offsets = ls_kit.offsets;
+const Asta = kit.Asta;
+const ast = kit.ast;
+const offsets = kit.offsets;
 
 pub const std_options: std.Options = .{
     .log_level = .warn,
@@ -94,9 +94,9 @@ pub fn main(init: std.process.Init) Error!void {
     var ip: InternPool = try .init(io, gpa);
     defer ip.deinit(gpa);
 
-    var client_channel: ls_kit.ClientChannel = .{ .io = io, .allocator = gpa };
+    var client_channel: kit.ClientChannel = .{ .io = io, .allocator = gpa };
 
-    var diagnostics_collection: ls_kit.DiagnosticsCollection = .{
+    var diagnostics_collection: kit.DiagnosticsCollection = .{
         .io = io,
         .allocator = gpa,
         .channel = &client_channel,
@@ -105,7 +105,7 @@ pub fn main(init: std.process.Init) Error!void {
 
     var environ_map: std.process.Environ.Map = .init(std.testing.failing_allocator);
 
-    var settings: ls_kit.DocumentStore.ResolvedSettings = .{
+    var settings: kit.DocumentStore.ResolvedSettings = .{
         .self_file_path = null,
         .zig_exe_path = zig_exe_path,
         .zig_lib_dir = zig_lib_dir,
@@ -130,10 +130,10 @@ pub fn main(init: std.process.Init) Error!void {
         settings.zig_lib_dir = .{ .handle = zig_lib_dir_fd.dir, .path = "/lib" };
     }
 
-    var workspaces: ls_kit.WorkspaceStore = .{};
-    var default_settings: ls_kit.Settings = .{};
-    var progress: ls_kit.Progress = ls_kit.Progress.init(&client_channel, &default_settings);
-    var document_store: ls_kit.DocumentStore = .{
+    var workspaces: kit.WorkspaceStore = .{};
+    var default_settings: kit.Settings = .{};
+    var progress: kit.Progress = kit.Progress.init(&client_channel, &default_settings);
+    var document_store: kit.DocumentStore = .{
         .io = io,
         .allocator = gpa,
         .settings = settings,
@@ -154,9 +154,9 @@ pub fn main(init: std.process.Init) Error!void {
         std.debug.panic("failed to read from {s}: {}", .{ file_path, err });
     defer gpa.free(source);
 
-    const handle_uri = try ls_kit.uri_util.fromPath(arena, file_path);
+    const handle_uri = try kit.uri_util.fromPath(arena, file_path);
     try document_store.openLspSyncedDocument(handle_uri, source);
-    const handle: *ls_kit.DocumentStore.Handle = document_store.handles.get(handle_uri).?;
+    const handle: *kit.DocumentStore.Handle = document_store.handles.get(handle_uri).?;
 
     var error_builder: ErrorBuilder = .init(gpa);
     defer error_builder.deinit();
@@ -171,7 +171,7 @@ pub fn main(init: std.process.Init) Error!void {
     };
     defer gpa.free(annotations);
 
-    var asta = ls_kit.Asta.init(gpa, arena, &document_store, &ip, handle);
+    var asta = kit.Asta.init(gpa, arena, &document_store, &ip, handle);
     defer asta.deinit();
     asta.resolve_number_literal_values = true;
 

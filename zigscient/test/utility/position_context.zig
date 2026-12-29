@@ -1,12 +1,12 @@
 const std = @import("std");
 const assert = std.safety.assert;
-const ls_kit = @import("ls-kit");
+const kit = @import("kit");
 
 const helper = @import("../harness/helper.zig");
 const ErrorBuilder = @import("../harness/ErrorBuilder.zig");
 
-const Asta = ls_kit.Asta;
-const offsets = ls_kit.offsets;
+const Asta = kit.Asta;
+const offsets = kit.offsets;
 
 const allocator = std.testing.allocator;
 

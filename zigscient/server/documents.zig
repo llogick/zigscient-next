@@ -3,11 +3,11 @@
 
 const std = @import("std");
 
-const ls_kit = @import("ls-kit");
-const types = ls_kit.lsp.types;
+const kit = @import("kit");
+const types = kit.lsp.types;
 const Server = @import("Server.zig");
 const Error = Server.Error;
-const DocumentStore = ls_kit.DocumentStore;
+const DocumentStore = kit.DocumentStore;
 const BuildOnSaveSupport = @import("../build_system_support/protocol.zig").BuildOnSaveSupport;
 const autofix = @import("../features/autofix.zig");
 const request_ids = @import("../util/request_ids.zig");

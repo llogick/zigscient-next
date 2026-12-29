@@ -10,7 +10,7 @@
 const builtin = @import("builtin");
 const std = @import("std");
 const assert = std.safety.assert;
-const ls_kit = @import("ls-kit");
+const kit = @import("kit");
 const DocumentStore = @import("../documents/DocumentStore.zig");
 const Ast = std.zig.Ast;
 const offsets = @import("../util/offsets.zig");
@@ -20,7 +20,7 @@ const ast = @import("ast.zig");
 const tracy = @import("tracy");
 const InternPool = @import("pool/InternPool.zig");
 const ErrorMsg = @import("pool/error_msg.zig").ErrorMsg;
-const references = ls_kit.references;
+const references = kit.references;
 const Aira = @import("Aira.zig");
 const compiler = @import("compiler");
 

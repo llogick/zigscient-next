@@ -183,13 +183,13 @@ const Workspace = @This();
 
 const std = @import("std");
 const assert = std.safety.assert;
-const ls_kit = @import("ls-kit");
-const Server = ls_kit.Server;
-const DocumentStore = ls_kit.DocumentStore;
-const lsp = ls_kit.lsp;
+const kit = @import("kit");
+const Server = kit.Server;
+const DocumentStore = kit.DocumentStore;
+const lsp = kit.lsp;
 const types = lsp.types;
-const diagnostics_gen = ls_kit.diagnostics;
-const uri_util = ls_kit.uri_util;
+const diagnostics_gen = kit.diagnostics;
+const uri_util = kit.uri_util;
 
 const build_system_support = @import("../build_system_support/protocol.zig");
 const BuildOnSave = diagnostics_gen.BuildOnSave;

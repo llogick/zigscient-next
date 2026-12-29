@@ -22,8 +22,8 @@
 //! frees everything the transport still owns.
 
 const std = @import("std");
-const ls_kit = @import("ls-kit");
-const lsp = ls_kit.lsp;
+const kit = @import("kit");
+const lsp = kit.lsp;
 
 /// Inbound messages the client may have in flight before the reader lane
 /// drains them; `send` blocks the client beyond this. Scenarios send a

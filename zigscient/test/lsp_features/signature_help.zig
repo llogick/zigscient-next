@@ -1,10 +1,10 @@
 const std = @import("std");
-const ls_kit = @import("ls-kit");
+const kit = @import("kit");
 
 const Context = @import("../harness/context.zig").Context;
 
-const types = ls_kit.lsp.types;
-const offsets = ls_kit.offsets;
+const types = kit.lsp.types;
+const offsets = kit.offsets;
 
 const allocator: std.mem.Allocator = std.testing.allocator;
 

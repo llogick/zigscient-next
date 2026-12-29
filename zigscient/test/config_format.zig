@@ -3,7 +3,7 @@
 //! bounds validation that guards the fail-open path.
 
 const std = @import("std");
-const ls_kit = @import("ls-kit");
+const kit = @import("kit");
 const test_options = @import("test_options");
 
 test "config format: Configuration.load accepts an empty configuration" {
@@ -57,7 +57,7 @@ test "config format: check compiles and runs the probe against the runtime zig" 
     defer allocator.free(cache_path);
     const cache_dir: std.Build.Cache.Directory = .{ .handle = tmp.dir, .path = cache_path };
 
-    const result = try ls_kit.config_format_check.check(io, allocator, .{
+    const result = try kit.config_format_check.check(io, allocator, .{
         .zig_exe_path = zig_exe,
         .zig_lib_dir = zig_lib,
         .zig_version = try std.SemanticVersion.parse("0.0.0"),
@@ -68,5 +68,5 @@ test "config format: check compiles and runs the probe against the runtime zig" 
     // both the probe's compile command (a malformed argv made every check
     // fail open) and context-invariance of the fingerprint (hashing
     // context-dependent synthesized names made this a mismatch).
-    try std.testing.expectEqual(ls_kit.config_format_check.Result.match, result);
+    try std.testing.expectEqual(kit.config_format_check.Result.match, result);
 }

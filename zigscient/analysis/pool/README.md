@@ -11,4 +11,4 @@ The InternPool-based infrastructure shared across the analysis backend:
 - `completions.zig` — pool-based completions (future work; the LSP-facing
   implementation lives in `features/completions.zig`).
 - `degibberish.zig` — human-readable type descriptions (future work).
-- `pool.zig` — the facade that `components.zig` exports as `ls_kit.asta`.
+- `pool.zig` — the facade that `kit.zig` exports as `kit.asta`.

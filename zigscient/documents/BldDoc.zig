@@ -114,7 +114,7 @@ pub const Build = struct {
     /// compilation is replaced, so a stale attachment is a miss.
     pub fn currentCompilation(self: *const Build) ?*Compilation {
         const comp = self.compilation orelse return null;
-        const id = comp.lsp_compilation_id orelse return null;
+        const id = comp.kit_compilation_id orelse return null;
         if (!id.eql(self.compilation_id)) return null;
         return comp;
     }
@@ -228,7 +228,7 @@ pub fn runMaker(build_file: *BldDoc, ds: *DocumentStore) !void {
         try arena.print("--global-cache={s}", .{ds.settings.global_cache_dir.?.path.?}),
         try arena.print("--seed=0x{x}", .{@import("compiler").randInt(io, u32)}),
         "--zigscient",
-        try arena.print("{s}{}", .{ ls_kit.Maker.step_index_arg_prefix, step_index }),
+        try arena.print("{s}{}", .{ kit.Maker.step_index_arg_prefix, step_index }),
     });
 
     var guard = ds.progress.start(.maker_progress, build_file.flat_uri);
@@ -276,9 +276,9 @@ pub fn runMaker(build_file: *BldDoc, ds: *DocumentStore) !void {
         .allocate = .alloc_always,
     };
     const json = std.json.parseFromSlice(
-        ls_kit.Maker.CompileStepsInfo,
+        kit.Maker.CompileStepsInfo,
         arena,
-        maker_run_result.stdout[if (std.mem.findLast(u8, maker_run_result.stdout, ls_kit.Maker.custom_json_data_prefix ++ "{")) |cjdi| cjdi + ls_kit.Maker.custom_json_data_prefix.len else 0..],
+        maker_run_result.stdout[if (std.mem.findLast(u8, maker_run_result.stdout, kit.Maker.custom_json_data_prefix ++ "{")) |cjdi| cjdi + kit.Maker.custom_json_data_prefix.len else 0..],
         parse_options,
     ) catch {
         log.err("unexpected Maker output:\n{s}", .{maker_run_result.stdout});
@@ -480,7 +480,7 @@ const BldDoc = @This();
 
 const build_options = @import("build_options");
 const hooks_mod = @import("../hooks.zig");
-const ls_kit = @import("ls-kit");
+const kit = @import("kit");
 const std = @import("std");
 const assert = std.safety.assert;
 const uri_util = @import("../util/uri.zig");

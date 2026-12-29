@@ -23,9 +23,9 @@
 //! states the loop-side ordering).
 
 const std = @import("std");
-const ls_kit = @import("ls-kit");
-const lsp = ls_kit.lsp;
-const request_ids = ls_kit.request_ids;
+const kit = @import("kit");
+const lsp = kit.lsp;
+const request_ids = kit.request_ids;
 const integration_options = @import("integration_options");
 const IntegrationTransport = @import("transport.zig").IntegrationTransport;
 

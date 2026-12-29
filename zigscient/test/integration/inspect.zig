@@ -8,8 +8,8 @@
 //! the invariant it protects.
 
 const std = @import("std");
-const ls_kit = @import("ls-kit");
-const hooks = ls_kit.hooks;
+const kit = @import("kit");
+const hooks = kit.hooks;
 
 comptime {
     if (!hooks.enabled) {
@@ -17,9 +17,9 @@ comptime {
     }
 }
 
-const Server = ls_kit.Server;
-const BldDoc = ls_kit.BldDoc;
-const ZigDoc = ls_kit.ZigDoc;
+const Server = kit.Server;
+const BldDoc = kit.BldDoc;
+const ZigDoc = kit.ZigDoc;
 
 // --- build-slot queries ---
 //
@@ -70,7 +70,7 @@ pub fn airEntryForBuild(
 
 // --- update-failure injection ---
 //
-// The diagnostics pipeline's update seam (`ls_kit.diagnostics.test_hooks.update`)
+// The diagnostics pipeline's update seam (`kit.diagnostics.test_hooks.update`)
 // replaces the `comp.update` step when installed. This module owns the only
 // install site and the armed flag, so scenarios never touch the seam itself.
 // While disarmed the hook forwards to the real `comp.update`, so the installed
@@ -93,7 +93,7 @@ pub fn airEntryForBuild(
 
 var update_failure_armed = std.atomic.Value(bool).init(false);
 
-fn updateHook(comp: *ls_kit.compiler.Compilation) ls_kit.compiler.Compilation.UpdateError!void {
+fn updateHook(comp: *kit.compiler.Compilation) kit.compiler.Compilation.UpdateError!void {
     if (update_failure_armed.load(.acquire)) return error.Unexpected;
     return comp.update(.none);
 }
@@ -103,7 +103,7 @@ fn updateHook(comp: *ls_kit.compiler.Compilation) ls_kit.compiler.Compilation.Up
 /// hook stays installed after `disarmUpdateFailure` and forwards to the real
 /// update, so no retraction of the install is needed.
 pub fn armUpdateFailure() void {
-    ls_kit.diagnostics.test_hooks.update = updateHook;
+    kit.diagnostics.test_hooks.update = updateHook;
     update_failure_armed.store(true, .release);
 }
 
@@ -130,7 +130,7 @@ pub const Adapter = struct {
     /// Build-system check state. The harness runs with `builtin.is_test`
     /// false, so this is the production check: `.success` means the real
     /// Maker path is available (not skipped).
-    pub fn bssCheck(self: Adapter) ls_kit.settings.Manager.BssCheckState {
+    pub fn bssCheck(self: Adapter) kit.settings.Manager.BssCheckState {
         return self.server.settings_manager.bss_check;
     }
 
@@ -170,9 +170,9 @@ pub const Adapter = struct {
     pub fn documentDiagnostics(
         self: Adapter,
         uri: []const u8,
-        encoding: ls_kit.offsets.Encoding,
+        encoding: kit.offsets.Encoding,
         arena: std.mem.Allocator,
-        out: *std.ArrayList(ls_kit.lsp.types.Diagnostic),
+        out: *std.ArrayList(kit.lsp.types.Diagnostic),
     ) error{OutOfMemory}!void {
         return self.server.diagnostics_collection.collectLspDiagnosticsForDocumentTesting(
             uri,
@@ -197,7 +197,7 @@ pub const Adapter = struct {
         doc: *ZigDoc,
         node: std.zig.Ast.Node.Index,
     ) error{OutOfMemory}!bool {
-        var aira_opt = try ls_kit.Aira.init(&self.server.document_store, doc, node);
+        var aira_opt = try kit.Aira.init(&self.server.document_store, doc, node);
         if (aira_opt) |*aira| {
             defer aira.deinit();
             return (try aira.resolveNode(node)) != null;

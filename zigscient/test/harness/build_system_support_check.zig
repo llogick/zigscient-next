@@ -3,7 +3,7 @@
 //! See the `../build_system_support_cases` subdirectory.
 
 const std = @import("std");
-const ls_kit = @import("ls-kit");
+const kit = @import("kit");
 const testing = @import("testing.zig");
 
 pub fn main(init: std.process.Init) !u8 {
