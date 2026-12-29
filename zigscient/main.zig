@@ -219,7 +219,7 @@ pub fn main(init: InitMini) anyerror!u8 {
     try server.loadFrontendSettings(cli_opts.settings_file_path);
     try server.resolveAndApply();
 
-    // The reader lane is mandatory (D16): no reader == no server. A lane-start
+    // The reader lane is mandatory: no reader == no server. A lane-start
     // failure is reported here as a fatal instead of being served in a degraded
     // mode; the client can restart the server.
     server.loop() catch |err| switch (err) {

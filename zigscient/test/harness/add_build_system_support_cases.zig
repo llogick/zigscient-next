@@ -1,4 +1,4 @@
-//! This file is imported by `../zigscient.zig` to add build system support tests to the build system.
+//! This file is imported by `../../cfg.zig` to add build system support tests to the build system.
 //! See the `../build_system_support_cases` subdirectory.
 
 const std = @import("std");
@@ -8,13 +8,13 @@ pub fn addCases(
     test_step: *std.Build.Step,
     test_filters: []const []const u8,
 ) void {
-    const cases_dir = b.path("src/zigscient/test/build_system_support_cases");
-    const cases_path_from_root = b.pathFromRoot("src/zigscient/test/build_system_support_cases");
+    const cases_dir = b.path("zigscient/test/build_system_support_cases");
+    const cases_path_from_root = b.pathFromRoot("zigscient/test/build_system_support_cases");
 
     const check_exe = b.addExecutable(.{
         .name = "build_system_support_check",
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/zigscient/test/harness/build_system_support_check.zig"),
+            .root_source_file = b.path("zigscient/test/harness/build_system_support_check.zig"),
             .target = b.graph.host,
             .imports = &.{
                 .{ .name = "ls-kit", .module = b.package.modules.get("ls-kit").? },
@@ -50,7 +50,7 @@ pub fn addCases(
         build_cmd.addArg("--build-file");
         build_cmd.addFileArg(build_file);
         build_cmd.addArg("--build-runner");
-        build_cmd.addFileArg(b.path("src/zigscient/build_system_support/build_runner.zig"));
+        build_cmd.addFileArg(b.path("zigscient/build_system_support/build_runner.zig"));
         build_cmd.addArg("--cache-dir");
         build_cmd.addDirectoryArg2(.{ .cwd_relative = b.fmt("{f}", .{b.cache_root}) }, .{});
         build_cmd.addArg("--global-cache-dir");

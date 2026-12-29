@@ -1,5 +1,6 @@
 const std = @import("std");
-const bzz = @import("build.zig.zon");
+const bld = @import("../build.zig");
+const bzz = @import("../build.zig.zon");
 const proj_version = std.SemanticVersion.parse(bzz.version) catch unreachable;
 const minimum_build_zig_version = bzz.minimum_zig_version;
 const minimum_runtime_zig_version = bzz.minimum_runtime_zig_version;
@@ -24,7 +25,7 @@ pub fn configure(
         test_options.addOptionPathDirectory("global_cache_path", .{ .relative = .{ .base = .global_cache } });
         // Source tree handed to the log-scope convention test so it can scan every
         // `std.log.scoped` declaration; tracking contents re-runs the check on edits.
-        test_options.addOptionPathDirectory("zigscient_src_dir", b.path("src/zigscient"));
+        test_options.addOptionPathDirectory("zigscient_src_dir", b.path("zigscient"));
 
         break :blk test_options.createModule();
     };
@@ -32,7 +33,7 @@ pub fn configure(
     const settings_generate_exe = b.addExecutable(.{
         .name = "zigscient_settings_generate",
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/zigscient/settings/generate.zig"),
+            .root_source_file = b.path("zigscient/settings/generate.zig"),
             .target = b.graph.host,
             .single_threaded = true,
         }),
@@ -61,9 +62,9 @@ pub fn configure(
         // } else {
         const update_source = b.addUpdateSourceFiles();
         gen_cmd.addArg("--generate-config");
-        update_source.addCopyFileToSource(gen_cmd.addOutputFileArg("Default.zig"), "src/zigscient/settings/Default.zig");
+        update_source.addCopyFileToSource(gen_cmd.addOutputFileArg("Default.zig"), "zigscient/settings/Default.zig");
         gen_cmd.addArg("--generate-schema");
-        update_source.addCopyFileToSource(gen_cmd.addOutputFileArg("settings.schema.json"), "src/zigscient/settings/settings.schema.json");
+        update_source.addCopyFileToSource(gen_cmd.addOutputFileArg("settings.schema.json"), "zigscient/settings/settings.schema.json");
         gen_step.dependOn(&update_source.step);
         // }
     }
@@ -83,7 +84,7 @@ pub fn configure(
 
     const tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/zigscient/test/tests.zig"),
+            .root_source_file = b.path("zigscient/test/tests.zig"),
             .target = target,
             .optimize = optimize,
             .single_threaded = single_threaded,
@@ -126,8 +127,8 @@ pub fn configure(
         const test_analysis_step = b.step("test-analysis", "Run all the analysis tests");
 
         // Create run steps
-        // @import("src/zigscient/test/harness/add_build_system_support_cases.zig").addCases(b, test_build_system_support_step, test_filters);
-        @import("src/zigscient/test/harness/add_analysis_cases.zig").addCases(b, target, optimize, test_analysis_step, test_filters);
+        // @import("test/harness/add_build_system_support_cases.zig").addCases(b, test_build_system_support_step, test_filters);
+        @import("test/harness/add_analysis_cases.zig").addCases(b, target, optimize, test_analysis_step, test_filters);
 
         const run_tests = b.addRunArtifact(tests);
         const run_src_tests = b.addRunArtifact(src_tests);
@@ -398,7 +399,7 @@ fn createLsKitModule(
     });
 
     const ls_kit_module = b.createModule(.{
-        .root_source_file = b.path("src/zigscient/components.zig"),
+        .root_source_file = b.path("zigscient/sdk.zig"),
         .target = options.target,
         .optimize = options.optimize,
         .imports = &.{
@@ -436,7 +437,7 @@ fn createTracyModule(
 ) *std.Build.Module {
     const enable = false;
     const tracy_module = b.createModule(.{
-        .root_source_file = b.path("src/zigscient/util/tracy.zig"),
+        .root_source_file = b.path("zigscient/util/tracy.zig"),
         .target = options.target,
         .optimize = options.optimize,
         .imports = &.{
@@ -481,11 +482,11 @@ fn createTracyModule(
 // mirrored: Zig enums are nominal, so a mirrored declaration would be a
 // distinct type that fails at the values-literal assignment instead of
 // tracking upstream enum changes automatically. The build.zig <->
-// zigscient.zig import cycle is fine here: neither top-level access
+// cfg.zig import cycle is fine here: neither top-level access
 // forces evaluation of the other at declaration time (probe-verified).
-const IoMode = @import("build.zig").IoMode;
-const ValueInterpretMode = @import("build.zig").ValueInterpretMode;
-const DevEnv = @import("src/dev.zig").Env;
+const IoMode = bld.IoMode;
+const ValueInterpretMode = bld.ValueInterpretMode;
+const DevEnv = @import("../src/dev.zig").Env;
 
 /// The complete `build_options` field set read by the compiler and ls-kit
 /// graphs. The harness twin is built from these values with `test_hooks`
@@ -591,7 +592,7 @@ pub fn addIntegrationTestStep(
     });
 
     const zigscient_mod = b.createModule(.{
-        .root_source_file = b.path("src/zigscient.zig"),
+        .root_source_file = b.path("zigscient/main.zig"),
         .target = b.graph.host,
         .optimize = options.optimize,
     });
@@ -600,7 +601,7 @@ pub fn addIntegrationTestStep(
     zigscient_mod.addImport("ls-kit", graph.ls_kit_mod);
 
     const runner_mod = b.createModule(.{
-        .root_source_file = b.path("src/zigscient/test/integration/runner.zig"),
+        .root_source_file = b.path("zigscient/test/integration/runner.zig"),
         .target = b.graph.host,
         .optimize = options.optimize,
     });

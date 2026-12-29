@@ -14,7 +14,7 @@ pub const IoMode = enum { threaded, evented };
 pub const ValueInterpretMode = enum { direct, by_name };
 
 const bzz = @import("build.zig.zon");
-const zigscient = @import("zigscient.zig");
+const zigscient = @import("zigscient/cfg.zig");
 
 pub fn build(b: *std.Build) !void {
     const arena = b.graph.arena;
@@ -937,7 +937,7 @@ const AddCompilerModOptions = struct {
 
 fn addCompilerMod(b: *std.Build, options: AddCompilerModOptions) *std.Build.Module {
     const zigscient_main_mod = b.createModule(.{
-        .root_source_file = b.path("src/zigscient.zig"),
+        .root_source_file = b.path("zigscient/main.zig"),
         .target = options.target,
         .optimize = options.optimize,
         .strip = options.strip,

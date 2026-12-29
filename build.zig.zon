@@ -6,7 +6,7 @@
     // Must be a Zig version that is downloadable from https://ziglang.org/download/ or a mirror.
     .minimum_zig_version = "0.18.0-dev.1960+b813e1876",
     // The minimum Zig version that the server's build system support can handle:
-    // A breaking change to the Zig Build System should be handled by updating the server's build system support (see src/zigscient/build_system_support)
+    // A breaking change to the Zig Build System should be handled by updating the server's build system support (see zigscient/build_system_support)
     .minimum_runtime_zig_version = "0.18.0-dev.1960+b813e1876",
     // Would like to be accurate even during a dev cycle,
     // but there isn't an easy way to automate this based on the last cherry-picked commit

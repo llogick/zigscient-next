@@ -355,7 +355,7 @@ fn orchestrateScenario(
     // step always executes from the build root.
     const cwd = try std.process.currentPathAlloc(io, alloc);
     const fixture_path = try std.fs.path.join(alloc, &.{
-        cwd, "src", "zigscient", "test", "integration", "fixtures", scenario.fixture,
+        cwd, "zigscient", "test", "integration", "fixtures", scenario.fixture,
     });
     const fixture_dir = std.Io.Dir.openDirAbsolute(io, fixture_path, .{ .iterate = true }) catch |err| {
         std.debug.print("scenario {s}: cannot open fixture {s}: {s}\n", .{ scenario.name, fixture_path, @errorName(err) });
