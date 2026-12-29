@@ -15,15 +15,16 @@
 //! current settings — the same source the store's resolved snapshot is built
 //! from — so a settings refresh takes effect on the next start/end.
 
-const std = @import("std");
+const Progress = @This();
+
 const lsp = @import("lsp");
+
+const std = @import("std");
+const log = std.log.scoped(.ls_progress);
+
 const Settings = @import("../settings/Default.zig");
 const ClientChannel = @import("ClientChannel.zig");
 const request_ids = @import("../util/request_ids.zig");
-
-const log = std.log.scoped(.ls_progress);
-
-const Progress = @This();
 
 channel: *ClientChannel,
 settings: *const Settings,

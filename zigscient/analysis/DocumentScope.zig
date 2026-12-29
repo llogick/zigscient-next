@@ -1,13 +1,15 @@
 //! Stores all Scopes and Declarations/Symbols inside a Zig source file.
 
-const std = @import("std");
-const assert = std.safety.assert;
-const ast = @import("ast.zig");
-const Ast = std.zig.Ast;
-const tracy = @import("tracy");
-const offsets = @import("../util/offsets.zig");
-
 const DocumentScope = @This();
+
+const std = @import("std");
+const Ast = std.zig.Ast;
+const assert = std.safety.assert;
+
+const tracy = @import("tracy");
+
+const ast = @import("ast.zig");
+const offsets = @import("../util/offsets.zig");
 
 scopes: std.MultiArrayList(Scope),
 declarations: std.MultiArrayList(Declaration),

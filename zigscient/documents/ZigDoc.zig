@@ -5,13 +5,24 @@
 //! computed document data (`document_scope`, `zzoiir`), and the handling of
 //! `$ls root_id N` comments for documents that are associated with a build.zig.
 
-const std = @import("std");
-const assert = std.safety.assert;
+const ZigDoc = @This();
+
 const builtin = @import("builtin");
 
-const tracy = @import("tracy");
-const lsp = @import("lsp");
+const compiler = @import("compiler");
+pub const Compilation = compiler.Compilation;
+
 const extd_zccs = @import("extended-zccs");
+
+const lsp = @import("lsp");
+
+const std = @import("std");
+const assert = std.safety.assert;
+const Ast = std.zig.Ast;
+const log = std.log.scoped(.ls_zig_doc);
+
+const tracy = @import("tracy");
+
 const Asta = @import("../analysis/Asta.zig");
 const BldDoc = @import("BldDoc.zig");
 const ChangeApplier = @import("ChangeApplier.zig");
@@ -21,14 +32,6 @@ const DocumentScope = @import("../analysis/DocumentScope.zig");
 const DiagnosticsCollection = @import("DiagnosticsCollection.zig");
 const offsets = @import("../util/offsets.zig");
 const cancel = @import("../server/cancel.zig");
-
-const Ast = std.zig.Ast;
-const ZigDoc = @This();
-const log = std.log.scoped(.ls_zig_doc);
-
-/// Compiler and Compilation declarations
-pub const compiler = @import("compiler");
-pub const Compilation = compiler.Compilation;
 
 /// The document's uri.
 pub const Uri = []const u8;

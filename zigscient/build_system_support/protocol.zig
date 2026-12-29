@@ -1,8 +1,12 @@
 //! Contains shared code between the server and its custom build system runner
 
+const builtin = @import("builtin");
+
+const build_options = @import("build_options");
+
 const std = @import("std");
 const assert = std.safety.assert;
-const builtin = @import("builtin");
+
 const native_endian = builtin.target.cpu.arch.endian();
 const need_bswap = native_endian != .little;
 
@@ -83,7 +87,7 @@ pub const BuildOnSaveSupport = union(enum) {
     pub const minimum_linux_version: std.SemanticVersion = .{ .major = 6, .minor = 5, .patch = 0 };
 
     /// Minimum supported Zig version, taken from `build_options`.
-    pub const minimum_zig_version: std.SemanticVersion = std.SemanticVersion.parse(@import("build_options").minimum_runtime_zig_version_string) catch unreachable;
+    pub const minimum_zig_version: std.SemanticVersion = std.SemanticVersion.parse(build_options.minimum_runtime_zig_version_string) catch unreachable;
 
     /// Returns true if is comptime known that build on save is supported.
     pub inline fn isSupportedComptime() bool {

@@ -1,3 +1,22 @@
+const Workspace = @This();
+
+const kit = @import("kit");
+const Server = kit.Server;
+const DocumentStore = kit.DocumentStore;
+const lsp = kit.lsp;
+const types = lsp.types;
+const diagnostics_gen = kit.diagnostics;
+const uri_util = kit.uri_util;
+
+const std = @import("std");
+const assert = std.safety.assert;
+
+const build_system_support = @import("../build_system_support/protocol.zig");
+const BuildOnSave = diagnostics_gen.BuildOnSave;
+const BuildOnSaveSupport = build_system_support.BuildOnSaveSupport;
+
+const log = std.log.scoped(.ls_workspace);
+
 pub const WorkspaceId = enum(u32) { _ };
 
 id: WorkspaceId,
@@ -179,20 +198,3 @@ pub fn refreshBuildOnSave(workspace: *Workspace, args: struct {
     log.info("starting build-on-save for '{s}'", .{workspace.uri});
 }
 
-const Workspace = @This();
-
-const std = @import("std");
-const assert = std.safety.assert;
-const kit = @import("kit");
-const Server = kit.Server;
-const DocumentStore = kit.DocumentStore;
-const lsp = kit.lsp;
-const types = lsp.types;
-const diagnostics_gen = kit.diagnostics;
-const uri_util = kit.uri_util;
-
-const build_system_support = @import("../build_system_support/protocol.zig");
-const BuildOnSave = diagnostics_gen.BuildOnSave;
-const BuildOnSaveSupport = build_system_support.BuildOnSaveSupport;
-
-const log = std.log.scoped(.ls_workspace);

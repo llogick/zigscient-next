@@ -22,14 +22,14 @@
 //! included — skip serialization and the transport lock without logging,
 //! after the first failure is logged once.
 
-const std = @import("std");
+const ClientChannel = @This();
+
 const lsp = @import("lsp");
 
-const hooks_mod = @import("../hooks.zig");
-
+const std = @import("std");
 const log = std.log.scoped(.ls_transport);
 
-const ClientChannel = @This();
+const hooks_mod = @import("../hooks.zig");
 
 transport: ?*lsp.Transport = null,
 /// Non-null when the channel belongs to a server: the server sets the pointee

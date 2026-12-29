@@ -1,8 +1,9 @@
+const build_options = @import("build_options");
+
 const std = @import("std");
 const assert = std.safety.assert;
 
 pub fn isBuildSystemSupported(runtime_zig_version: std.SemanticVersion) bool {
-    const build_options = @import("build_options");
     const is_tagged_release = build_options.semantic_version.pre == null;
     const min_runtime_zig_version = comptime std.SemanticVersion.parse(build_options.minimum_runtime_zig_version_string) catch unreachable;
     return isBuildSystemSupportedInternal(

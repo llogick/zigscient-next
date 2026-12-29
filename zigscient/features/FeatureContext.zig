@@ -4,7 +4,12 @@
 //! reach into unrelated server state (lifecycle, workspace registry, message
 //! loop) without a deliberate change to the context.
 
+const FeatureContext = @This();
+
 const std = @import("std");
+
+const lsp = @import("lsp");
+const types = lsp.types;
 
 const Asta = @import("../analysis/Asta.zig");
 const DiagnosticsCollection = @import("../documents/DiagnosticsCollection.zig");
@@ -15,9 +20,6 @@ const Settings = @import("../settings/Default.zig");
 const capabilities = @import("../server/capabilities.zig");
 const cancel = @import("../server/cancel.zig");
 const offsets = @import("../util/offsets.zig");
-
-const FeatureContext = @This();
-const types = @import("lsp").types;
 
 /// Protocol errors that map to a JSON-RPC error response. Shared by the
 /// feature return set and the server's error-reporting subset.

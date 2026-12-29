@@ -1,9 +1,10 @@
+const Logger = @This();
+
 const builtin = @import("builtin");
-const std = @import("std");
-const assert = std.safety.assert;
 const kit = @import("kit");
 
-const Logger = @This();
+const std = @import("std");
+const assert = std.safety.assert;
 
 /// The `<scope:>13>: ` envelope, shared by both renderers so the padded
 /// width cannot drift between them.

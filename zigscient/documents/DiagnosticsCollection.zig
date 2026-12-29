@@ -1,6 +1,10 @@
-const std = @import("std");
+const DiagnosticsCollection = @This();
+
 const lsp = @import("lsp");
 const tracy = @import("tracy");
+
+const std = @import("std");
+
 const offsets = @import("../util/offsets.zig");
 const URI = @import("../util/uri.zig");
 const DocumentStore = @import("DocumentStore.zig");
@@ -27,8 +31,6 @@ outdated_files: std.array_hash_map.String(void) = .empty,
 /// it per file, so the gate is re-checked per write.
 channel: *ClientChannel,
 offset_encoding: offsets.Encoding = .@"utf-16",
-
-const DiagnosticsCollection = @This();
 
 /// Diagnostics with different tags are treated independently.
 /// This enables the DiagnosticsCollection to differentiate syntax level errors from build-on-save errors.

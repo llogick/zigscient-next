@@ -7,30 +7,33 @@
 //! - `lookupSymbolContainer`
 //!
 
+const Asta = @This();
+
 const builtin = @import("builtin");
+
+const compiler = @import("compiler");
+const tracy = @import("tracy");
+const version_data = @import("version_data");
+
+const kit = @import("kit");
+const references = kit.references;
+
 const std = @import("std");
 const assert = std.safety.assert;
-const kit = @import("kit");
-const DocumentStore = @import("../documents/DocumentStore.zig");
 const Ast = std.zig.Ast;
+const log = std.log.scoped(.ls_analysis);
+
+const DocumentStore = @import("../documents/DocumentStore.zig");
 const offsets = @import("../util/offsets.zig");
 const URI = @import("../util/uri.zig");
-const log = std.log.scoped(.ls_analysis);
 const ast = @import("ast.zig");
-const tracy = @import("tracy");
 const InternPool = @import("pool/InternPool.zig");
 const ErrorMsg = @import("pool/error_msg.zig").ErrorMsg;
-const references = kit.references;
 const Aira = @import("Aira.zig");
-const compiler = @import("compiler");
 
 pub const DocumentScope = @import("DocumentScope.zig");
 pub const Declaration = DocumentScope.Declaration;
 pub const Scope = DocumentScope.Scope;
-
-const version_data = @import("version_data");
-
-const Asta = @This();
 
 gpa: std.mem.Allocator,
 arena: std.mem.Allocator,

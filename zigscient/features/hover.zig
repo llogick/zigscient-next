@@ -1,27 +1,25 @@
 //! LSP entry point and implementation for [`textDocument/hover`](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_hover)
 
-const FeatureContext = @import("FeatureContext.zig");
-const Error = FeatureContext.Error;
+const compiler = @import("compiler");
+const Compilation = compiler.Compilation;
+
+const lsp = @import("lsp");
+const types = lsp.types;
+const tracy = @import("tracy");
+const builtins_data = @import("version_data");
 
 const std = @import("std");
 const assert = std.safety.assert;
 const Ast = std.zig.Ast;
 
-pub const compiler = @import("compiler");
-pub const Compilation = compiler.Compilation;
-
+const FeatureContext = @import("FeatureContext.zig");
+const Error = FeatureContext.Error;
 const Aira = @import("../analysis/Aira.zig");
-
 const ast = @import("../analysis/ast.zig");
-const types = @import("lsp").types;
 const offsets = @import("../util/offsets.zig");
-const tracy = @import("tracy");
-
 const Asta = @import("../analysis/Asta.zig");
 const DocumentStore = @import("../documents/DocumentStore.zig");
 const uri = @import("../util/uri.zig");
-
-const builtins_data = @import("version_data");
 
 const Builder = struct {
     ds: *DocumentStore,

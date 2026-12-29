@@ -1,21 +1,30 @@
 //! A thread-safe container for all document related state like zig source files including `build.zig`.
 
-const std = @import("std");
-const assert = std.safety.assert;
+const DocumentStore = @This();
+
 const builtin = @import("builtin");
+
+const compiler = @import("compiler");
+
 const kit = @import("kit");
+
+const lsp = @import("lsp");
+
+const std = @import("std");
+const Ast = std.zig.Ast;
+const assert = std.safety.assert;
+const log = std.log.scoped(.ls_doc_store);
+
+const tracy = @import("tracy");
+
 const URI = @import("../util/uri.zig");
 const request_ids = @import("../util/request_ids.zig");
 const offsets = @import("../util/offsets.zig");
 const logkv = @import("../util/logkv.zig");
 const hooks_mod = @import("../hooks.zig");
-const log = std.log.scoped(.ls_doc_store);
-const lsp = @import("lsp");
-const Ast = std.zig.Ast;
 const extd_zccs = @import("extended-zccs");
 const BuildAssociatedConfig = @import("BuildOptions.zig");
 const BuildSystemConfig = @import("../build_system_support/protocol.zig").BuildSystemConfig;
-const tracy = @import("tracy");
 const DocumentScope = @import("../analysis/DocumentScope.zig");
 const DiagnosticsCollection = @import("DiagnosticsCollection.zig");
 const WorkspaceStore = @import("../server/WorkspaceStore.zig");
@@ -23,7 +32,6 @@ const Progress = @import("../server/Progress.zig");
 const ClientChannel = @import("../server/ClientChannel.zig");
 pub const Handle = @import("ZigDoc.zig");
 pub const BldDoc = @import("BldDoc.zig");
-const DocumentStore = @This();
 
 io: std.Io,
 allocator: std.mem.Allocator,
@@ -999,7 +1007,7 @@ fn loadBuildConfiguration(
         try arena.print("--zig-lib={s}", .{self.settings.zig_lib_dir.?.path.?}),
         try arena.print("--zig={s}", .{self.settings.zig_exe_path.?}),
         try arena.print("--global-cache={s}", .{self.settings.global_cache_dir.?.path.?}),
-        try arena.print("--seed=0x{x}", .{@import("compiler").randInt(io, u32)}),
+        try arena.print("--seed=0x{x}", .{compiler.randInt(io, u32)}),
         "--print-configuration-path",
     });
 

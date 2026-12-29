@@ -15,6 +15,7 @@ const WorkspaceStore = @This();
 
 const std = @import("std");
 const assert = std.safety.assert;
+
 const Workspace = @import("Workspace.zig");
 pub const WorkspaceId = Workspace.WorkspaceId;
 

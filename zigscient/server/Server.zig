@@ -4,12 +4,12 @@
 
 const Server = @This();
 
-const std = @import("std");
-const assert = std.safety.assert;
-const hooks_mod = @import("../hooks.zig");
+const builtin = @import("builtin");
+
+const build_options = @import("build_options");
+const tracy = @import("tracy");
 
 const kit = @import("kit");
-
 const lsp = kit.lsp;
 const types = lsp.types;
 const capabilities = kit.capabilities;
@@ -17,9 +17,14 @@ const settings = kit.settings;
 const DocumentStore = kit.DocumentStore;
 const Asta = kit.Asta;
 const offsets = kit.offsets;
-const tracy = @import("tracy");
 const InternPool = kit.asta.InternPool;
 const DiagnosticsCollection = kit.DiagnosticsCollection;
+const diagnostics_gen = kit.diagnostics;
+
+const std = @import("std");
+const assert = std.safety.assert;
+
+const hooks_mod = @import("../hooks.zig");
 const request_ids = @import("../util/request_ids.zig");
 const logkv = @import("../util/logkv.zig");
 const registry = @import("registry.zig");
@@ -27,12 +32,8 @@ const cancel = @import("cancel.zig");
 const FeatureContext = @import("../features/FeatureContext.zig");
 const lifecycle = @import("lifecycle.zig");
 const jsonrpc = @import("transport.zig");
-const builtin = @import("builtin");
-const build_options = @import("build_options");
 const autofix = @import("../features/autofix.zig");
 const BuildOnSaveSupport = @import("../build_system_support/protocol.zig").BuildOnSaveSupport;
-
-const diagnostics_gen = kit.diagnostics;
 
 pub const Workspace = @import("Workspace.zig");
 const WorkspaceStore = @import("WorkspaceStore.zig");

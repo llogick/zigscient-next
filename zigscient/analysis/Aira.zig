@@ -1,7 +1,4 @@
-const std = @import("std");
-const Ast = std.zig.Ast;
-const Allocator = std.mem.Allocator;
-const assert = std.safety.assert;
+const Aira = @This();
 
 const compiler = @import("compiler");
 const Compilation = compiler.Compilation;
@@ -10,15 +7,19 @@ const Type = Compilation.Type;
 const Zcu = Compilation.Zcu;
 const Air = Compilation.Air;
 
-const lsp = @import("kit").lsp;
+const kit = @import("kit");
+const lsp = kit.lsp;
+
+const std = @import("std");
+const Ast = std.zig.Ast;
+const Allocator = std.mem.Allocator;
+const assert = std.safety.assert;
 
 const DocumentScope = @import("DocumentScope.zig");
 const ZigDoc = @import("../documents/ZigDoc.zig");
 const BldDoc = @import("../documents/BldDoc.zig");
 const DocumentStore = @import("../documents/DocumentStore.zig");
 const tree_util = @import("../util/offsets.zig");
-
-const Aira = @This();
 
 const ErrSet = error{OutOfMemory};
 

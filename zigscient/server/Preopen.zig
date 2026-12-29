@@ -15,12 +15,11 @@ const Preopen = @This();
 
 const std = @import("std");
 const assert = std.safety.assert;
-const hooks_mod = @import("../hooks.zig");
+const log = std.log.scoped(.ls_preopen);
 
 const Workspace = @import("Workspace.zig");
 pub const WorkspaceId = Workspace.WorkspaceId;
-
-const log = std.log.scoped(.ls_preopen);
+const hooks_mod = @import("../hooks.zig");
 
 /// Comptime-gated test observation hooks. Counters live on the `Preopen`
 /// instance; event pointers are copied into each `Walk` at enqueue.
