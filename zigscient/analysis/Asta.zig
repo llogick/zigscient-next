@@ -15,8 +15,8 @@ const compiler = @import("compiler");
 const tracy = @import("tracy");
 const version_data = @import("version_data");
 
-const kit = @import("kit");
-const references = kit.references;
+const stk = @import("stk");
+const references = stk.references;
 
 const std = @import("std");
 const assert = std.safety.assert;

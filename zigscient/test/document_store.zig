@@ -3,13 +3,13 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
-const kit = @import("kit");
+const stk = @import("stk");
 
 const context = @import("harness/context.zig");
 
-const DocumentStore = kit.DocumentStore;
+const DocumentStore = stk.DocumentStore;
 const Handle = DocumentStore.Handle;
-const offsets = kit.offsets;
+const offsets = stk.offsets;
 
 /// A temp directory plus its absolute path, for tests that load real files
 /// through `DocumentStore` (which requires absolute fs paths).
@@ -36,7 +36,7 @@ const TempDir = struct {
     fn uriFor(self: *TempDir, allocator: std.mem.Allocator, name: []const u8) ![]u8 {
         const path = try std.fs.path.join(allocator, &.{ self.abs_path, name });
         defer allocator.free(path);
-        return try kit.uri_util.fromPath(allocator, path);
+        return try stk.uri_util.fromPath(allocator, path);
     }
 
     fn writeFile(self: *TempDir, name: []const u8, data: []const u8) !void {
@@ -81,7 +81,7 @@ test "DocumentStore - refresh serializes on the store mutex" {
 }
 
 const MutexHolder = struct {
-    store: *kit.DocumentStore,
+    store: *stk.DocumentStore,
     io: std.Io,
     locked: std.atomic.Value(bool) = .init(false),
     finished: std.atomic.Value(bool) = .init(false),
@@ -120,7 +120,7 @@ test "DocumentStore - deleting a handle retires it instead of freeing it" {
 }
 
 test "DocumentStore - lazy load does not load build config; didOpen does" {
-    if (!kit.DocumentStore.supports_build_system) return error.SkipZigTest;
+    if (!stk.DocumentStore.supports_build_system) return error.SkipZigTest;
 
     const server = try context.createServer(null);
     defer server.destroy();
@@ -157,7 +157,7 @@ test "DocumentStore - lazy load does not load build config; didOpen does" {
 
     const a_path = try std.fs.path.join(allocator, &.{ tmp_abs, "a.zig" });
     defer allocator.free(a_path);
-    const a_uri = try kit.uri_util.fromPath(allocator, a_path);
+    const a_uri = try stk.uri_util.fromPath(allocator, a_path);
     defer allocator.free(a_uri);
 
     // Lazy (non-synced) load of a document under a `build.zig` must not load the
@@ -184,7 +184,7 @@ test "DocumentStore - lazy load does not load build config; didOpen does" {
 }
 
 test "DocumentStore - synced build.zig trigger does not deadlock with a concurrency-limited group" {
-    if (!kit.DocumentStore.supports_build_system) return error.SkipZigTest;
+    if (!stk.DocumentStore.supports_build_system) return error.SkipZigTest;
 
     var threaded: std.Io.Threaded = .init(std.testing.allocator, .{
         .async_limit = .nothing,
@@ -215,7 +215,7 @@ test "DocumentStore - synced build.zig trigger does not deadlock with a concurre
 }
 
 test "DocumentStore - nearest build trigger does not depend on group concurrency" {
-    if (!kit.DocumentStore.supports_build_system) return error.SkipZigTest;
+    if (!stk.DocumentStore.supports_build_system) return error.SkipZigTest;
 
     var threaded: std.Io.Threaded = .init(std.testing.allocator, .{
         .async_limit = .nothing,
@@ -337,7 +337,7 @@ test "DocumentStore - line index tracks applyContentChanges splices" {
     const server = try context.createServer(null);
     defer server.destroy();
     const store = &server.document_store;
-    const types = kit.lsp.types;
+    const types = stk.lsp.types;
 
     const uri = "file:///line_index_document.zig";
     try store.openLspSyncedDocument(uri, "const a = 1;\nconst b = 2;\n");
@@ -470,7 +470,7 @@ test "DocumentStore - bridge merges a change strictly inside earlier inserted te
     const server = try context.createServer(null);
     defer server.destroy();
     const store = &server.document_store;
-    const types = kit.lsp.types;
+    const types = stk.lsp.types;
 
     const uri = "file:///bridge_inside_insert.zig";
     try store.openLspSyncedDocument(uri, "const x = 1;\n");
@@ -516,7 +516,7 @@ test "DocumentStore - bridge merges a range spanning an earlier edit" {
     const server = try context.createServer(null);
     defer server.destroy();
     const store = &server.document_store;
-    const types = kit.lsp.types;
+    const types = stk.lsp.types;
 
     const uri = "file:///bridge_span_edit.zig";
     try store.openLspSyncedDocument(uri, "const abc = 1;\n");
@@ -553,7 +553,7 @@ test "DocumentStore - bridge keeps out-of-order edits in original-frame order" {
     const server = try context.createServer(null);
     defer server.destroy();
     const store = &server.document_store;
-    const types = kit.lsp.types;
+    const types = stk.lsp.types;
 
     const uri = "file:///bridge_out_of_order.zig";
     try store.openLspSyncedDocument(uri, "const a = 1;\nconst b = 2;\n");
@@ -589,7 +589,7 @@ test "DocumentStore - bridge merges a change spanning two earlier edits" {
     const server = try context.createServer(null);
     defer server.destroy();
     const store = &server.document_store;
-    const types = kit.lsp.types;
+    const types = stk.lsp.types;
 
     const uri = "file:///bridge_span_two.zig";
     try store.openLspSyncedDocument(uri, "const a = 1;\nconst b = 2;\n");
@@ -632,7 +632,7 @@ test "DocumentStore - bridge handles whole-document and whole-range changes" {
     const server = try context.createServer(null);
     defer server.destroy();
     const store = &server.document_store;
-    const types = kit.lsp.types;
+    const types = stk.lsp.types;
 
     const uri = "file:///bridge_whole_document.zig";
     try store.openLspSyncedDocument(uri, "const a = 1;\n");
@@ -693,7 +693,7 @@ const BridgeFuzzSpan = struct {
     hi: usize,
 };
 
-fn bridgeFuzzPosition(source: []const u8, offset: usize) kit.lsp.types.Position {
+fn bridgeFuzzPosition(source: []const u8, offset: usize) stk.lsp.types.Position {
     var line: u32 = 0;
     var line_start: usize = 0;
     for (source[0..offset], 0..) |c, i| {
@@ -740,7 +740,7 @@ test "DocumentStore - bridge differential fuzz matches fresh document and line i
     const server = try context.createServer(null);
     defer server.destroy();
     const store = &server.document_store;
-    const types = kit.lsp.types;
+    const types = stk.lsp.types;
     const allocator = std.testing.allocator;
 
     const initial = "const a = 1;\nconst b = 2;\n// comment\nfn foo(x: u32) u32 {\n    return x + 1;\n}\n";
@@ -1025,7 +1025,7 @@ fn getZirTask(doc: *Handle) error{ Canceled, OutOfMemory }!std.zig.Zir {
     return doc.getZir(null);
 }
 
-fn getZirCancelTask(doc: *Handle, token: *const kit.cancel.Token) error{ Canceled, OutOfMemory }!std.zig.Zir {
+fn getZirCancelTask(doc: *Handle, token: *const stk.cancel.Token) error{ Canceled, OutOfMemory }!std.zig.Zir {
     return doc.getZir(token);
 }
 
@@ -1059,7 +1059,7 @@ test "ZigDoc - cancelled getZir waiter returns Canceled while creator publishes"
     defer if (creator.cancel(io)) |_| {} else |_| {};
     try create_started.wait(io);
 
-    var token: kit.cancel.Token = .{ .id = .{ .number = 700 }, .method = "test/getZir" };
+    var token: stk.cancel.Token = .{ .id = .{ .number = 700 }, .method = "test/getZir" };
     var waiter = io.concurrent(getZirCancelTask, .{ handle, &token }) catch |err| switch (err) {
         error.ConcurrencyUnavailable => return error.SkipZigTest,
     };
@@ -1080,12 +1080,12 @@ test "ZigDoc - cancelled getZir waiter returns Canceled while creator publishes"
     try std.testing.expectEqual(zir.instructions.len, zir2.instructions.len);
 }
 
-fn loadBuildFileTask(store: *DocumentStore, uri: []const u8) error{ Canceled, OutOfMemory }!*kit.BldDoc {
+fn loadBuildFileTask(store: *DocumentStore, uri: []const u8) error{ Canceled, OutOfMemory }!*stk.BldDoc {
     return store.getOrLoadBuildFile(uri);
 }
 
 test "DocumentStore - concurrent first build-file loads return one BldDoc and one map entry" {
-    if (!kit.DocumentStore.supports_build_system) return error.SkipZigTest;
+    if (!stk.DocumentStore.supports_build_system) return error.SkipZigTest;
 
     const server = try context.createServer(null);
     defer server.destroy();
@@ -1133,7 +1133,7 @@ test "DocumentStore - concurrent first build-file loads return one BldDoc and on
 }
 
 test "DocumentStore - failed build options still load a usable BldDoc and queue the config load" {
-    if (!kit.DocumentStore.supports_build_system) return error.SkipZigTest;
+    if (!stk.DocumentStore.supports_build_system) return error.SkipZigTest;
 
     const server = try context.createServer(null);
     defer server.destroy();

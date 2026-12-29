@@ -79,8 +79,8 @@ pub fn configure(
         .tracy_mod = null,
     });
 
-    exe.root_module.addImport("kit", graph.kit_mod);
-    exe.root_module.addImport("tracy", graph.kit_mod.import_table.get("tracy").?);
+    exe.root_module.addImport("stk", graph.stk_mod);
+    exe.root_module.addImport("tracy", graph.stk_mod.import_table.get("tracy").?);
 
     const tests = b.addTest(.{
         .root_module = b.createModule(.{
@@ -90,7 +90,7 @@ pub fn configure(
             .single_threaded = single_threaded,
             .pic = pie,
             .imports = &.{
-                .{ .name = "kit", .module = graph.kit_mod },
+                .{ .name = "stk", .module = graph.stk_mod },
                 .{ .name = "test_options", .module = test_options },
             },
         }),
@@ -101,7 +101,7 @@ pub fn configure(
 
     const src_tests = b.addTest(.{
         .name = "src test",
-        .root_module = graph.kit_mod,
+        .root_module = graph.stk_mod,
         .filters = test_filters,
         .use_llvm = use_llvm,
         .use_lld = use_llvm,
@@ -187,14 +187,14 @@ pub fn configure(
     // may exist only once) feed both graphs.
     return .{
         .version_data = version_data_module,
-        .tracy_mod = graph.kit_mod.import_table.get("tracy").?,
+        .tracy_mod = graph.stk_mod.import_table.get("tracy").?,
     };
 }
 
-/// Builds the compiler + kit module graph. `options_mod` is imported as
+/// Builds the compiler + stk module graph. `options_mod` is imported as
 /// `"build_options"` by both graphs' modules. `compiler_mod` may be an
 /// existing module (the production exe's, created with exe-specific
-/// modifiers) or null to create one. `register` puts `"kit"` in
+/// modifiers) or null to create one. `register` puts `"stk"` in
 /// `b.package.modules`; only the production graph may do that — a second
 /// registration of the same package name panics.
 fn createGraph(
@@ -208,7 +208,7 @@ fn createGraph(
         compiler_mod: ?*std.Build.Module,
         tracy_mod: ?*std.Build.Module,
     },
-) struct { compiler_mod: *std.Build.Module, kit_mod: *std.Build.Module } {
+) struct { compiler_mod: *std.Build.Module, stk_mod: *std.Build.Module } {
     const compiler_mod = options.compiler_mod orelse blk: {
         const mod = b.createModule(.{
             .root_source_file = b.path("src/main.zig"),
@@ -219,7 +219,7 @@ fn createGraph(
         break :blk mod;
     };
 
-    const kit_mod = createLsKitModule(b, .{
+    const stk_mod = createStkModule(b, .{
         .target = options.target,
         .optimize = options.optimize,
         .build_options = options.options_mod,
@@ -228,10 +228,10 @@ fn createGraph(
         .tracy_mod = options.tracy_mod,
     });
 
-    kit_mod.addImport("compiler", compiler_mod);
-    compiler_mod.addImport("kit", kit_mod);
+    stk_mod.addImport("compiler", compiler_mod);
+    compiler_mod.addImport("stk", stk_mod);
 
-    return .{ .compiler_mod = compiler_mod, .kit_mod = kit_mod };
+    return .{ .compiler_mod = compiler_mod, .stk_mod = stk_mod };
 }
 
 /// Returns `MAJOR.MINOR.PATCH-dev` when `git describe` failed.
@@ -350,7 +350,7 @@ pub fn getVersion(b: *std.Build, opt_version_string: ?[]const u8) !std.SemanticV
     }
 }
 
-fn createLsKitModule(
+fn createStkModule(
     b: *std.Build,
     options: struct {
         target: std.Build.ResolvedTarget,
@@ -398,8 +398,8 @@ fn createLsKitModule(
         .optimize = options.optimize,
     });
 
-    const kit_module = b.createModule(.{
-        .root_source_file = b.path("zigscient/kit.zig"),
+    const stk_module = b.createModule(.{
+        .root_source_file = b.path("zigscient/stk.zig"),
         .target = options.target,
         .optimize = options.optimize,
         .imports = &.{
@@ -413,17 +413,17 @@ fn createLsKitModule(
             .{ .name = "Maker", .module = maker_module },
         },
     });
-    kit_module.addImport("kit", kit_module);
+    stk_module.addImport("stk", stk_module);
 
     if (options.target.result.os.tag == .windows) {
-        kit_module.linkSystemLibrary("advapi32", .{});
+        stk_module.linkSystemLibrary("advapi32", .{});
     }
 
     if (options.register) {
-        b.package.modules.put(b.graph.arena, "kit", kit_module) catch @panic("OOM");
+        b.package.modules.put(b.graph.arena, "stk", stk_module) catch @panic("OOM");
     }
 
-    return kit_module;
+    return stk_module;
 }
 
 fn createTracyModule(
@@ -488,7 +488,7 @@ const IoMode = bld.IoMode;
 const ValueInterpretMode = bld.ValueInterpretMode;
 const DevEnv = @import("../src/dev.zig").Env;
 
-/// The complete `build_options` field set read by the compiler and kit
+/// The complete `build_options` field set read by the compiler and stk
 /// graphs. The harness twin is built from these values with `test_hooks`
 /// flipped on; production's instance is wired separately in build.zig from
 /// the same locals, so the two cannot drift in value.
@@ -552,9 +552,9 @@ fn addCompilerBuildOptions(opts: *std.Build.Step.Options, values: CompilerBuildO
 /// harness over the real compilation pipeline. Host-only; skipped silently
 /// for foreign targets.
 ///
-/// The harness gets its own module graph (`register = false`): kit and
+/// The harness gets its own module graph (`register = false`): stk and
 /// the compiler types must be shared within one artifact, and a second
-/// hooks-enabled kit beside the production module would break type
+/// hooks-enabled stk beside the production module would break type
 /// identity. `build_options` mirrors the production option values with
 /// `test_hooks` flipped on; they build a private options instance that also
 /// carries the toolchain paths the runner reads as `"integration_options"`.
@@ -598,14 +598,14 @@ pub fn addIntegrationTestStep(
     });
     zigscient_mod.addImport("build_options", options_mod);
     zigscient_mod.addImport("compiler", graph.compiler_mod);
-    zigscient_mod.addImport("kit", graph.kit_mod);
+    zigscient_mod.addImport("stk", graph.stk_mod);
 
     const runner_mod = b.createModule(.{
         .root_source_file = b.path("zigscient/test/integration/runner.zig"),
         .target = b.graph.host,
         .optimize = options.optimize,
     });
-    runner_mod.addImport("kit", graph.kit_mod);
+    runner_mod.addImport("stk", graph.stk_mod);
     runner_mod.addImport("compiler", graph.compiler_mod);
     runner_mod.addImport("zigscient", zigscient_mod);
     runner_mod.addImport("integration_options", options_mod);

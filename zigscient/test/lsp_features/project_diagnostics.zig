@@ -15,7 +15,7 @@
 //! integration scenario's disarm round.
 
 const std = @import("std");
-const kit = @import("kit");
+const stk = @import("stk");
 
 const context = @import("../harness/context.zig");
 const TestTransport = @import("../harness/loop.zig").TestTransport;
@@ -28,7 +28,7 @@ const Outcome = enum { unexpected, out_of_memory, canceled };
 
 var outcome: Outcome = .unexpected;
 
-fn seamHook(comp: *kit.compiler.Compilation) kit.compiler.Compilation.UpdateError!void {
+fn seamHook(comp: *stk.compiler.Compilation) stk.compiler.Compilation.UpdateError!void {
     _ = comp;
     return switch (outcome) {
         .unexpected => error.Unexpected,
@@ -71,15 +71,15 @@ fn testRound(expected: Outcome, expect_canceled: bool) !void {
     // The failure paths touch the compilation only through `file_system_inputs`
     // (before the seam) and the seam itself; every other field stays untouched.
     var inputs: std.ArrayList(u8) = .empty;
-    var dummy: kit.compiler.Compilation = undefined;
+    var dummy: stk.compiler.Compilation = undefined;
     dummy.file_system_inputs = &inputs;
-    const comp_id = kit.BldDoc.CompilationId.next();
-    dummy.kit_compilation_id = comp_id;
+    const comp_id = stk.BldDoc.CompilationId.next();
+    dummy.stk_compilation_id = comp_id;
 
-    var state: kit.compiler.CompilationState = .{};
+    var state: stk.compiler.CompilationState = .{};
     state.project_root_path = "/nonexistent";
 
-    var build: kit.BldDoc.Build = .{
+    var build: stk.BldDoc.Build = .{
         .state = &state,
         .compilation = &dummy,
         .compilation_id = comp_id,
@@ -88,11 +88,11 @@ fn testRound(expected: Outcome, expect_canceled: bool) !void {
     defer handle.computed_data.build = null;
 
     outcome = expected;
-    kit.diagnostics.test_hooks.update = seamHook;
-    defer kit.diagnostics.test_hooks.update = null;
+    stk.diagnostics.test_hooks.update = seamHook;
+    defer stk.diagnostics.test_hooks.update = null;
 
     const base = tt.outbound.items.len;
-    const call = kit.diagnostics.generateProjectDiagnostics(server.featureContext(arena.allocator()), handle);
+    const call = stk.diagnostics.generateProjectDiagnostics(server.featureContext(arena.allocator()), handle);
     if (expect_canceled) {
         try std.testing.expectError(error.Canceled, call);
     } else {

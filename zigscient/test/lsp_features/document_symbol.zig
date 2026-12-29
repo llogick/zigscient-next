@@ -1,9 +1,9 @@
 const std = @import("std");
-const kit = @import("kit");
+const stk = @import("stk");
 
 const Context = @import("../harness/context.zig").Context;
 
-const types = kit.lsp.types;
+const types = stk.lsp.types;
 
 const allocator: std.mem.Allocator = std.testing.allocator;
 

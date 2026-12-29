@@ -1,7 +1,7 @@
 const std = @import("std");
-const kit = @import("kit");
+const stk = @import("stk");
 
-const offsets = kit.offsets;
+const offsets = stk.offsets;
 
 /// returns an array of all placeholder locations
 pub fn collectPlaceholderLocs(allocator: std.mem.Allocator, source: []const u8) ![]offsets.Loc {

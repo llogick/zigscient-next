@@ -27,9 +27,9 @@
 
 const std = @import("std");
 
-const kit = @import("kit");
+const stk = @import("stk");
 
-const lsp = kit.lsp;
+const lsp = stk.lsp;
 const types = lsp.types;
 
 const Server = @import("Server.zig");

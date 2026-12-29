@@ -7,10 +7,10 @@ const native_os = builtin.os.tag;
 const build_options = @import("build_options");
 const compiler = @import("compiler");
 
-const kit = @import("kit");
-const cli = kit.cli;
-const lsp = kit.lsp;
-const Logger = kit.Logger;
+const stk = @import("stk");
+const cli = stk.cli;
+const lsp = stk.lsp;
+const Logger = stk.Logger;
 
 const std = @import("std");
 const mem = std.mem;
@@ -160,7 +160,7 @@ pub fn main(init: InitMini) anyerror!u8 {
     if (args.len > 0) compiler.crash_report.zig_argv0 = args[0];
     if (args.len > 1) {
         if (mem.eql(u8, args[1], "maker")) {
-            try kit.Maker.main(init);
+            try stk.Maker.main(init);
             return 0;
         }
         if (mem.eql(u8, args[1], "mzc")) {
@@ -188,10 +188,10 @@ pub fn main(init: InitMini) anyerror!u8 {
         break :sp std.fs.path.resolve(rtctx.arena, &.{ cur_path, cli_opts.argv0 }) catch null;
     };
 
-    var settman: kit.settings.Manager = try .init(rtctx.io, rtctx.gpa, &env_map, self_file_path);
+    var settman: stk.settings.Manager = try .init(rtctx.io, rtctx.gpa, &env_map, self_file_path);
     defer settman.deinit();
 
-    const server: *kit.Server = try .create(.{
+    const server: *stk.Server = try .create(.{
         .io = rtctx.io,
         .allocator = rtctx.gpa,
         .transport = jsonio,
@@ -259,7 +259,7 @@ fn runCompiler(
         fatal("expected command argument", .{});
     }
 
-    const compiler_args = try kit.compiler_args.stripDispatchMarker(rtctx.arena, args);
+    const compiler_args = try stk.compiler_args.stripDispatchMarker(rtctx.arena, args);
 
     var compiler_io_impl: compiler.IoImpl = switch (build_options.io_mode) {
         .threaded => .init(rtctx.root_gpa, .{

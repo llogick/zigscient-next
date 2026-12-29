@@ -1,5 +1,5 @@
 const std = @import("std");
-const kit = @import("kit");
+const stk = @import("stk");
 
 /// `logkv` emits through the scoped logger's static level methods, so a fake
 /// logger type captures the formatted body instead of shipping it to a sink.
@@ -14,7 +14,7 @@ const TestLog = struct {
 };
 
 test "logkv body" {
-    kit.logkv.info(TestLog, "changed", .{
+    stk.logkv.info(TestLog, "changed", .{
         .source = "file",
         .field = "x",
         .old = @as(?bool, null),

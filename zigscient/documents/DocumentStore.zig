@@ -6,7 +6,7 @@ const builtin = @import("builtin");
 
 const compiler = @import("compiler");
 
-const kit = @import("kit");
+const stk = @import("stk");
 
 const lsp = @import("lsp");
 
@@ -133,7 +133,7 @@ pub const ResolvedSettings = struct {
     zig_exe_path: ?[]const u8,
     zig_lib_dir: ?std.Build.Cache.Directory,
     builtin_path: ?[]const u8,
-    bss_check: kit.settings.Manager.BssCheckState,
+    bss_check: stk.settings.Manager.BssCheckState,
     environ_map: *std.process.Environ.Map,
     global_cache_dir: ?std.Build.Cache.Directory,
     wasi_preopens: switch (builtin.os.tag) {
@@ -145,7 +145,7 @@ pub const ResolvedSettings = struct {
     disable_aira: bool,
 
     /// Snapshots the manager's currently resolved values into a `ResolvedSettings`.
-    pub fn fromManager(settings_manager: *const kit.settings.Manager) ResolvedSettings {
+    pub fn fromManager(settings_manager: *const stk.settings.Manager) ResolvedSettings {
         return .{
             .self_file_path = settings_manager.self_file_path,
             .zig_exe_path = settings_manager.settings.zig_exe_path,
@@ -1057,7 +1057,7 @@ fn loadBuildConfiguration(
             .{ build_file.flat_uri, cwd, joined, get_cfg_path_run_result.stderr },
         );
 
-        const error_bundle = try kit.diagnostics.getErrorBundleFromStderr(
+        const error_bundle = try stk.diagnostics.getErrorBundleFromStderr(
             arena,
             get_cfg_path_run_result.stderr,
             false,

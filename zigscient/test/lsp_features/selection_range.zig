@@ -1,11 +1,11 @@
 const std = @import("std");
-const kit = @import("kit");
+const stk = @import("stk");
 
 const helper = @import("../harness/helper.zig");
 const Context = @import("../harness/context.zig").Context;
 
-const types = kit.lsp.types;
-const offsets = kit.offsets;
+const types = stk.lsp.types;
+const offsets = stk.offsets;
 
 const allocator: std.mem.Allocator = std.testing.allocator;
 
@@ -54,7 +54,7 @@ test "cancelled token exits before scanning" {
     defer arena.deinit();
 
     // Non-vacuous baseline: the same input produces ranges when not cancelled.
-    const full = (try kit.selection_range.generateSelectionRanges(
+    const full = (try stk.selection_range.generateSelectionRanges(
         arena.allocator(),
         handle,
         &positions,
@@ -66,9 +66,9 @@ test "cancelled token exits before scanning" {
     // Cancelled before the scan: the per-position check must exit with an
     // empty result (the verdict layer then answers RequestCancelled).
     // Removing the checkpoint makes this return `full`.
-    var token = kit.cancel.Token{ .id = .{ .number = 1 }, .method = "textDocument/selectionRange" };
+    var token = stk.cancel.Token{ .id = .{ .number = 1 }, .method = "textDocument/selectionRange" };
     token.cancelled.store(true, .release);
-    const cancelled = (try kit.selection_range.generateSelectionRanges(
+    const cancelled = (try stk.selection_range.generateSelectionRanges(
         arena.allocator(),
         handle,
         &positions,

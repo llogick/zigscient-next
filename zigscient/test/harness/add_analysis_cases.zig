@@ -20,7 +20,7 @@ pub fn addCases(
             .target = target,
             .optimize = optimize,
             .imports = &.{
-                .{ .name = "kit", .module = b.package.modules.get("kit").? },
+                .{ .name = "stk", .module = b.package.modules.get("stk").? },
             },
         }),
     });

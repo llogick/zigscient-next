@@ -8,14 +8,14 @@
 //! scope or an event, or drifting the envelope, fails this test.
 
 const std = @import("std");
-const kit = @import("kit");
-const logkv = kit.logkv;
+const stk = @import("stk");
+const logkv = stk.logkv;
 
-const Transport = kit.lsp.Transport;
+const Transport = stk.lsp.Transport;
 
 var captured: [8192]u8 = undefined;
 var captured_len: usize = 0;
-var global_logger: *kit.Logger = undefined;
+var global_logger: *stk.Logger = undefined;
 
 fn captureWrite(_: *Transport, _: std.Io, json_message: []const u8) Transport.WriteError!void {
     if (json_message.len > captured.len) @panic("captured log line exceeds test buffer");
@@ -71,12 +71,12 @@ fn expectWireLine(comptime scope: []const u8, comptime expected_body: []const u8
 }
 
 test "log wire grammar: registry events" {
-    var channel: kit.ClientChannel = .{
+    var channel: stk.ClientChannel = .{
         .io = std.testing.io,
         .allocator = std.testing.allocator,
         .transport = &fake_transport,
     };
-    var logger: kit.Logger = .{ .level = .debug, .lsp_channel = &channel, .dump_to_stderr = false };
+    var logger: stk.Logger = .{ .level = .debug, .lsp_channel = &channel, .dump_to_stderr = false };
     global_logger = &logger;
 
     const settings_log = wireLogType(.ls_settings);
@@ -109,7 +109,7 @@ test "log wire grammar: registry events" {
     logkv.debug(loop_log, "dispatch", .{
         .mode = "serialized",
         .type = "response",
-        .id = kit.lsp.types.ID{ .string = "i_haz_configuration" },
+        .id = stk.lsp.types.ID{ .string = "i_haz_configuration" },
         .waited_us = 0,
         .handled_us = 1,
     });
@@ -158,13 +158,13 @@ test "log wire grammar: registry events" {
 
 test "log mirror respects the channel write gate" {
     var gate: std.atomic.Value(bool) = .init(true);
-    var channel: kit.ClientChannel = .{
+    var channel: stk.ClientChannel = .{
         .io = std.testing.io,
         .allocator = std.testing.allocator,
         .transport = &fake_transport,
         .gate = &gate,
     };
-    var logger: kit.Logger = .{ .level = .debug, .lsp_channel = &channel, .dump_to_stderr = false };
+    var logger: stk.Logger = .{ .level = .debug, .lsp_channel = &channel, .dump_to_stderr = false };
     global_logger = &logger;
     const settings_log = wireLogType(.ls_settings);
 

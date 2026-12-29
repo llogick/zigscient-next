@@ -13,7 +13,7 @@
 //! in `lsp_features/project_diagnostics.zig`.
 
 const std = @import("std");
-const kit = @import("kit");
+const stk = @import("stk");
 
 const TestTransport = @import("harness/loop.zig").TestTransport;
 
@@ -27,9 +27,9 @@ const token_prefix = "s2c-wdp-";
 /// the channel points at the transport inside it.
 const Env = struct {
     tt: TestTransport,
-    channel: kit.ClientChannel,
-    progress: kit.Progress,
-    settings: kit.Settings,
+    channel: stk.ClientChannel,
+    progress: stk.Progress,
+    settings: stk.Settings,
 
     fn init() !*Env {
         const env = try allocator.create(Env);
@@ -45,7 +45,7 @@ const Env = struct {
             .allocator = allocator,
             .transport = &env.tt.transport,
         };
-        env.progress = kit.Progress.init(&env.channel, &env.settings);
+        env.progress = stk.Progress.init(&env.channel, &env.settings);
         env.progress.supports_work_done_progress = true;
         return env;
     }

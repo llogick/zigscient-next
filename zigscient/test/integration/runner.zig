@@ -29,7 +29,7 @@ comptime {
     }
 }
 
-const kit = @import("kit");
+const stk = @import("stk");
 const zigscient = @import("zigscient");
 const compiler = @import("compiler");
 const integration_options = @import("integration_options");
@@ -112,7 +112,7 @@ pub fn main(init: InitMini) anyerror!u8 {
     if (args.len > 0) compiler.crash_report.zig_argv0 = args[0];
 
     if (args.len > 1 and std.mem.eql(u8, args[1], "maker")) {
-        try kit.Maker.main(init);
+        try stk.Maker.main(init);
         return 0;
     }
 

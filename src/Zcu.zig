@@ -46,7 +46,7 @@ const debugLogScopeEnabled = @import("main.zig").debugLogScopeEnabled;
 const dev = @import("dev.zig");
 const Zoir = std.zig.Zoir;
 const ZonGen = std.zig.ZonGen;
-const KitDocumentStore = @import("kit").DocumentStore;
+const StkDocumentStore = @import("stk").DocumentStore;
 
 comptime {
     @setEvalBranchQuota(4000);
@@ -360,7 +360,7 @@ generation: u32,
 /// Only accessed from the Sema thread.
 anon_name_counter: u32,
 
-kit_document_store: ?*KitDocumentStore = null,
+stk_document_store: ?*StkDocumentStore = null,
 
 const DeprecatedMessage = struct {
     /// The location of the `@deprecated` AST node.
@@ -1133,8 +1133,8 @@ pub const File = struct {
         const gpa = zcu.gpa;
         const io = zcu.comp.io;
 
-        if (try file.getKitDocHandle(zcu)) |kit_doc| {
-            file.source = kit_doc.tree.source;
+        if (try file.getStkDocHandle(zcu)) |stk_doc| {
+            file.source = stk_doc.tree.source;
             file.owned_by_comp = false;
             return file.source.?;
         }
@@ -1187,9 +1187,9 @@ pub const File = struct {
     /// parsed AST of the source file, assuming the stat has not changed since it was originally
     /// loaded.
     pub fn getTree(file: *File, zcu: *const Zcu) GetSourceError!*const Ast {
-        if (try file.getKitDocHandle(zcu)) |kit_doc| {
-            file.source = kit_doc.tree.source;
-            file.tree = kit_doc.tree;
+        if (try file.getStkDocHandle(zcu)) |stk_doc| {
+            file.source = stk_doc.tree.source;
+            file.tree = stk_doc.tree;
             file.owned_by_comp = false;
             return &file.tree.?;
         }
@@ -1275,7 +1275,7 @@ pub const File = struct {
     pub fn pathToUriSlice(file: *File, zcu: *const Zcu) Allocator.Error!?[]const u8 {
         const gpa = zcu.gpa;
         const comp = zcu.comp;
-        const pathToUriFn = @import("kit").DiagnosticsCollection.pathToUri;
+        const pathToUriFn = @import("stk").DiagnosticsCollection.pathToUri;
 
         const file_path = try std.fmt.allocPrint(gpa, "{f}", .{file.path.fmt(comp)});
         defer gpa.free(file_path);
@@ -1283,16 +1283,16 @@ pub const File = struct {
         return pathToUriFn(gpa, zcu.comp.dirs.cwd, file_path);
     }
 
-    pub fn getKitDocHandle(file: *File, zcu: *const Zcu) Allocator.Error!?*KitDocumentStore.Handle {
+    pub fn getStkDocHandle(file: *File, zcu: *const Zcu) Allocator.Error!?*StkDocumentStore.Handle {
         const uri_slice = file.uri_slice orelse try file.pathToUriSlice(zcu) orelse return null;
         file.uri_slice = uri_slice;
-        return if (zcu.kit_document_store) |doc_store| doc_store.getHandle(uri_slice) else null;
+        return if (zcu.stk_document_store) |doc_store| doc_store.getHandle(uri_slice) else null;
     }
 
-    pub fn getOrLoadKitDocHandle(file: *File, zcu: *const Zcu) (error{Canceled} || Allocator.Error)!?*KitDocumentStore.Handle {
+    pub fn getOrLoadStkDocHandle(file: *File, zcu: *const Zcu) (error{Canceled} || Allocator.Error)!?*StkDocumentStore.Handle {
         const uri_slice = file.uri_slice orelse try file.pathToUriSlice(zcu) orelse return null;
         file.uri_slice = uri_slice;
-        return if (zcu.kit_document_store) |doc_store| doc_store.getOrLoadHandle(uri_slice) else null;
+        return if (zcu.stk_document_store) |doc_store| doc_store.getOrLoadHandle(uri_slice) else null;
     }
 };
 

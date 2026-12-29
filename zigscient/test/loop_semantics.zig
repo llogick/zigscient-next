@@ -16,10 +16,10 @@
 
 const std = @import("std");
 const assert = std.safety.assert;
-const kit = @import("kit");
+const stk = @import("stk");
 
 const LoopHarness = @import("harness/loop.zig").LoopHarness;
-const DispatchEvent = kit.Server.DispatchEvent;
+const DispatchEvent = stk.Server.DispatchEvent;
 
 const initialize_json =
     \\{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}
@@ -136,7 +136,7 @@ test "loop - initialize, didOpen, shutdown, exit" {
 
     try harness.run();
 
-    try std.testing.expectEqual(kit.Server.Status.exiting_success, harness.server.status);
+    try std.testing.expectEqual(stk.Server.Status.exiting_success, harness.server.status);
     try std.testing.expect(!gate.timed_out.load(.acquire));
     try std.testing.expectEqual(@as(i8, 1), decision.last_fast_path.load(.acquire));
 
@@ -227,7 +227,7 @@ test "loop - serialized messages drain in-flight work first" {
 
     try harness.run();
 
-    try std.testing.expectEqual(kit.Server.Status.exiting_failure, harness.server.status);
+    try std.testing.expectEqual(stk.Server.Status.exiting_failure, harness.server.status);
     try std.testing.expect(!probe.spawn_failed);
     try std.testing.expect(probe.task_ran.load(.acquire));
     // Without the `wait_group` drain this is false: the loop would dispatch
@@ -287,7 +287,7 @@ test "loop - a message read ahead waits for the serialized drain" {
 
     try harness.run();
 
-    try std.testing.expectEqual(kit.Server.Status.exiting_failure, harness.server.status);
+    try std.testing.expectEqual(stk.Server.Status.exiting_failure, harness.server.status);
     try std.testing.expect(!probe.spawn_failed);
     // The task must have run for the check below to mean anything: without the
     // `wait_group` drain the loop exits and cancels it before it runs, which
@@ -330,7 +330,7 @@ const PostShutdownTask = struct {
         self.harness.transport.transport.writeJsonMessage(self.harness.io, marker) catch {};
 
         // Server-path notification: gated in the `ClientChannel`.
-        kit.transport.sendToClientNotification(&self.harness.server.channel, "window/logMessage", kit.lsp.types.window.LogMessageParams{
+        stk.transport.sendToClientNotification(&self.harness.server.channel, "window/logMessage", stk.lsp.types.window.LogMessageParams{
             .type = .Log,
             .message = "written after shutdown",
         }) catch {};
@@ -379,7 +379,7 @@ test "loop - shutdown does not wait for in-flight work and drops late output" {
 
     try harness.run();
 
-    try std.testing.expectEqual(kit.Server.Status.exiting_success, harness.server.status);
+    try std.testing.expectEqual(stk.Server.Status.exiting_success, harness.server.status);
     try std.testing.expect(harness.server.clientWritesClosed());
 
     // `shutdown` answered without waiting: the response was written before the
@@ -488,7 +488,7 @@ test "loop - shutdown is answered while a serialized drain is in progress" {
 
     try harness.run();
 
-    try std.testing.expectEqual(kit.Server.Status.exiting_success, harness.server.status);
+    try std.testing.expectEqual(stk.Server.Status.exiting_success, harness.server.status);
     try std.testing.expect(!gate.timed_out.load(.acquire));
     try std.testing.expect(!probe.spawn_failed);
     // The lane was held until the drain's message was dispatched, so the fast
@@ -530,7 +530,7 @@ test "loop - shutdown is answered behind a request burst during a drain" {
 
     try harness.run();
 
-    try std.testing.expectEqual(kit.Server.Status.exiting_success, harness.server.status);
+    try std.testing.expectEqual(stk.Server.Status.exiting_success, harness.server.status);
     try std.testing.expect(!gate.timed_out.load(.acquire));
     try std.testing.expect(!probe.spawn_failed);
 
@@ -565,7 +565,7 @@ test "loop - shutdown is answered behind a backlog of serialized messages" {
 
     try harness.run();
 
-    try std.testing.expectEqual(kit.Server.Status.exiting_success, harness.server.status);
+    try std.testing.expectEqual(stk.Server.Status.exiting_success, harness.server.status);
     try std.testing.expect(!gate.timed_out.load(.acquire));
     try std.testing.expect(!probe.spawn_failed);
 
@@ -632,7 +632,7 @@ test "loop - a message read after shutdown is rejected without draining" {
 
     try harness.run();
 
-    try std.testing.expectEqual(kit.Server.Status.exiting_success, harness.server.status);
+    try std.testing.expectEqual(stk.Server.Status.exiting_success, harness.server.status);
 
     const rejected = (try harness.responseIndex(3)) orelse
         return error.MissingRejectedResponse;
@@ -702,7 +702,7 @@ test "loop - configuration requests are coalesced" {
 
     try harness.run();
 
-    try std.testing.expectEqual(kit.Server.Status.exiting_failure, harness.server.status);
+    try std.testing.expectEqual(stk.Server.Status.exiting_failure, harness.server.status);
     try std.testing.expect(!probe.count_failed);
     // The two changes arrived while the initial request was still unanswered, so
     // neither of them may have produced a request of its own.
@@ -763,7 +763,7 @@ test "loop - a shutdown read before the bit is queued behind bounded startup wor
 
     try harness.run();
 
-    try std.testing.expectEqual(kit.Server.Status.exiting_success, harness.server.status);
+    try std.testing.expectEqual(stk.Server.Status.exiting_success, harness.server.status);
     try std.testing.expect(!probe.wait_failed);
     // The lane decided before `initializedHandler` ran: no fast path, the
     // request sits in the FIFO and is answered by the loop's handler.
@@ -809,7 +809,7 @@ test "loop - initialized_observed is published at handler exit, not before the c
 
     try harness.run();
 
-    try std.testing.expectEqual(kit.Server.Status.exiting_failure, harness.server.status);
+    try std.testing.expectEqual(stk.Server.Status.exiting_failure, harness.server.status);
     // The `defer` has not run when the configuration request is written (it
     // runs at `initializedHandler` exit, after it); publishing at the top of
     // the handler would make this 1.
@@ -836,7 +836,7 @@ test "initialized - handler failure still publishes initialized_observed" {
         \\{"capabilities":{"workspace":{"configuration":true,"didChangeConfiguration":{"dynamicRegistration":true}}},"workspaceFolders":[{"uri":"file:///does-not-exist","name":"does-not-exist"}]}
     ;
     const init_params = try std.json.parseFromSliceLeaky(
-        kit.lsp.types.InitializeParams,
+        stk.lsp.types.InitializeParams,
         arena,
         init_params_json,
         .{ .ignore_unknown_fields = true },
@@ -854,7 +854,7 @@ test "initialized - handler failure still publishes initialized_observed" {
     try std.testing.expectError(error.OutOfMemory, result);
     // The status was set before the failure, and the `defer` published even
     // though the handler returned an error.
-    try std.testing.expectEqual(kit.Server.Status.initialized, server.status);
+    try std.testing.expectEqual(stk.Server.Status.initialized, server.status);
     try std.testing.expect(server.initializedObserved());
 }
 
@@ -939,7 +939,7 @@ test "loop - a request cancelled at receipt is answered without being dispatched
 
     try std.testing.expect(!probe.spawn_failed);
     try std.testing.expect(!probe.cancel_dispatched);
-    try std.testing.expectEqual(kit.Server.Status.exiting_failure, harness.server.status);
+    try std.testing.expectEqual(stk.Server.Status.exiting_failure, harness.server.status);
 
     // Only the control hover was spawned: the cancelled one was skipped on the
     // loop thread before dispatch.
@@ -960,7 +960,7 @@ test "loop - a request cancelled at receipt is answered without being dispatched
     const code = error_object.object.get("code") orelse
         return error.MissingErrorCode;
     try std.testing.expectEqual(
-        @as(i64, @backingInt(kit.lsp.types.LSPErrorCodes.RequestCancelled)),
+        @as(i64, @backingInt(stk.lsp.types.LSPErrorCodes.RequestCancelled)),
         code.integer,
     );
 
@@ -1052,7 +1052,7 @@ test "loop - a reused id is not cancelled by an earlier cancel notification" {
     const code = error_object.object.get("code") orelse
         return error.MissingErrorCode;
     try std.testing.expectEqual(
-        @as(i64, @backingInt(kit.lsp.types.LSPErrorCodes.RequestCancelled)),
+        @as(i64, @backingInt(stk.lsp.types.LSPErrorCodes.RequestCancelled)),
         code.integer,
     );
 
@@ -1098,7 +1098,7 @@ test "seam - processMessage answers RequestCancelled for a cancelled token" {
     {
         var arena: std.heap.ArenaAllocator = .init(harness.allocator);
         defer arena.deinit();
-        try kit.Server.testProcessMessage(
+        try stk.Server.testProcessMessage(
             harness.server,
             arena.allocator(),
             cancel_hover_json,
@@ -1119,7 +1119,7 @@ test "seam - processMessage answers RequestCancelled for a cancelled token" {
         harness.server.cancel_table.cancel(.{ .number = 42 });
         try std.testing.expectError(
             error.RequestCancelled,
-            kit.Server.testProcessMessage(harness.server, arena.allocator(), cancel_hover_json, token),
+            stk.Server.testProcessMessage(harness.server, arena.allocator(), cancel_hover_json, token),
         );
         // Leave the table empty for `destroy`'s teardown assertion.
         harness.server.cancel_table.remove(token);

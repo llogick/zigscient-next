@@ -1,7 +1,7 @@
 const Logger = @This();
 
 const builtin = @import("builtin");
-const kit = @import("kit");
+const stk = @import("stk");
 
 const std = @import("std");
 const assert = std.safety.assert;
@@ -15,7 +15,7 @@ level: std.log.Level = if (builtin.mode == .debug) .debug else .info,
 /// Log messages with the LSP 'window/logMessage' message through the channel,
 /// so the write gate and the uncancelable write have one chokepoint. Null
 /// disables the LSP mirror.
-lsp_channel: ?*kit.ClientChannel = null,
+lsp_channel: ?*stk.ClientChannel = null,
 /// Log messages to stderr.
 dump_to_stderr: bool = true,
 
@@ -59,18 +59,18 @@ pub fn log(
     // must not crash the server.
     const body_len = std.fmt.count(lsp_format, fmt_args);
     const json_allowance: usize = 256;
-    comptime assert(json_allowance >= kit.lsp.minimum_logging_buffer_size);
+    comptime assert(json_allowance >= stk.lsp.minimum_logging_buffer_size);
     const buffer = std.heap.page_allocator.alloc(u8, body_len * 6 + json_allowance) catch return;
     defer std.heap.page_allocator.free(buffer);
 
     if (self.lsp_channel) |channel| {
-        const lsp_message_type: kit.lsp.types.window.MessageType = switch (level) {
+        const lsp_message_type: stk.lsp.types.window.MessageType = switch (level) {
             .err => .Error,
             .warn => .Warning,
             .info => .Info,
             .debug => .Debug,
         };
-        const json_message = kit.lsp.bufPrintLogMessage(buffer, lsp_message_type, lsp_format, fmt_args);
+        const json_message = stk.lsp.bufPrintLogMessage(buffer, lsp_message_type, lsp_format, fmt_args);
         channel.rawAnnouncement(json_message);
     }
 

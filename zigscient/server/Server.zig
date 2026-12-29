@@ -9,17 +9,17 @@ const builtin = @import("builtin");
 const build_options = @import("build_options");
 const tracy = @import("tracy");
 
-const kit = @import("kit");
-const lsp = kit.lsp;
+const stk = @import("stk");
+const lsp = stk.lsp;
 const types = lsp.types;
-const capabilities = kit.capabilities;
-const settings = kit.settings;
-const DocumentStore = kit.DocumentStore;
-const Asta = kit.Asta;
-const offsets = kit.offsets;
-const InternPool = kit.asta.InternPool;
-const DiagnosticsCollection = kit.DiagnosticsCollection;
-const diagnostics_gen = kit.diagnostics;
+const capabilities = stk.capabilities;
+const settings = stk.settings;
+const DocumentStore = stk.DocumentStore;
+const Asta = stk.Asta;
+const offsets = stk.offsets;
+const InternPool = stk.asta.InternPool;
+const DiagnosticsCollection = stk.DiagnosticsCollection;
+const diagnostics_gen = stk.diagnostics;
 
 const std = @import("std");
 const assert = std.safety.assert;

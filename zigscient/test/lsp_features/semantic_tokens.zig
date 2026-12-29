@@ -1,12 +1,12 @@
 const std = @import("std");
 const assert = std.safety.assert;
-const kit = @import("kit");
+const stk = @import("stk");
 
 const Context = @import("../harness/context.zig").Context;
 const ErrorBuilder = @import("../harness/ErrorBuilder.zig");
 
-const types = kit.lsp.types;
-const offsets = kit.offsets;
+const types = stk.lsp.types;
+const offsets = stk.offsets;
 
 const allocator: std.mem.Allocator = std.testing.allocator;
 
@@ -2106,8 +2106,8 @@ test "generic function with @This() as self param" {
 
 const TokenData = struct {
     []const u8,
-    kit.semantic_tokens.TokenType,
-    kit.semantic_tokens.TokenModifiers,
+    stk.semantic_tokens.TokenType,
+    stk.semantic_tokens.TokenModifiers,
 };
 
 const TokenIterator = struct {
@@ -2117,8 +2117,8 @@ const TokenIterator = struct {
 
     pub const Token = struct {
         loc: offsets.Loc,
-        type: kit.semantic_tokens.TokenType,
-        modifiers: kit.semantic_tokens.TokenModifiers,
+        type: stk.semantic_tokens.TokenType,
+        modifiers: stk.semantic_tokens.TokenModifiers,
     };
 
     pub fn init(source: []const u8, data: []const u32) TokenIterator {
@@ -2136,8 +2136,8 @@ const TokenIterator = struct {
         const delta_line = token_data[0];
         const delta_start = token_data[1];
         const length = token_data[2];
-        const token_type: kit.semantic_tokens.TokenType = @fromBackingInt(@intCast(token_data[3]));
-        const token_modifiers: kit.semantic_tokens.TokenModifiers = @bitCast(@as(u16, @intCast(token_data[4])));
+        const token_type: stk.semantic_tokens.TokenType = @fromBackingInt(@intCast(token_data[3]));
+        const token_modifiers: stk.semantic_tokens.TokenModifiers = @bitCast(@as(u16, @intCast(token_data[4])));
 
         self.position.line += delta_line;
         self.position.character = delta_start + if (delta_line == 0) self.position.character else 0;
@@ -2247,7 +2247,7 @@ test "semantic tokens - cancelled token exits before walking" {
     defer asta.deinit();
 
     // Non-vacuous baseline: the same source produces tokens when not cancelled.
-    const full = try kit.semantic_tokens.writeSemanticTokens(
+    const full = try stk.semantic_tokens.writeSemanticTokens(
         ctx.arena.allocator(),
         &asta,
         handle,
@@ -2262,9 +2262,9 @@ test "semantic tokens - cancelled token exits before walking" {
     // Cancelled before the walk: the per-node token check must exit with an
     // empty result (the verdict layer then answers RequestCancelled).
     // Removing the checkpoint makes this return `full`.
-    var token: kit.cancel.Token = .{ .id = .{ .number = 1 }, .method = "textDocument/semanticTokens/full" };
+    var token: stk.cancel.Token = .{ .id = .{ .number = 1 }, .method = "textDocument/semanticTokens/full" };
     token.cancelled.store(true, .release);
-    const cancelled = try kit.semantic_tokens.writeSemanticTokens(
+    const cancelled = try stk.semantic_tokens.writeSemanticTokens(
         ctx.arena.allocator(),
         &asta,
         handle,

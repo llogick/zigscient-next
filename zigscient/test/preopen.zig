@@ -1,7 +1,7 @@
 const std = @import("std");
-const kit = @import("kit");
+const stk = @import("stk");
 
-const Preopen = kit.Preopen;
+const Preopen = stk.Preopen;
 const WorkspaceId = Preopen.WorkspaceId;
 
 fn workspaceId(value: u32) WorkspaceId {

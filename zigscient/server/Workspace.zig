@@ -1,12 +1,12 @@
 const Workspace = @This();
 
-const kit = @import("kit");
-const Server = kit.Server;
-const DocumentStore = kit.DocumentStore;
-const lsp = kit.lsp;
+const stk = @import("stk");
+const Server = stk.Server;
+const DocumentStore = stk.DocumentStore;
+const lsp = stk.lsp;
 const types = lsp.types;
-const diagnostics_gen = kit.diagnostics;
-const uri_util = kit.uri_util;
+const diagnostics_gen = stk.diagnostics;
+const uri_util = stk.uri_util;
 
 const std = @import("std");
 const assert = std.safety.assert;

@@ -1,12 +1,12 @@
 const std = @import("std");
 const assert = std.safety.assert;
-const kit = @import("kit");
+const stk = @import("stk");
 
 const Context = @import("../harness/context.zig").Context;
 const ErrorBuilder = @import("../harness/ErrorBuilder.zig");
 
-const types = kit.lsp.types;
-const offsets = kit.offsets;
+const types = stk.lsp.types;
+const offsets = stk.offsets;
 
 const allocator: std.mem.Allocator = std.testing.allocator;
 
@@ -5059,10 +5059,10 @@ fn testCompletionTextEdit(
     const insert_text_edit: types.TextEdit = .{ .newText = edit.newText, .range = edit.insert };
     const replace_text_edit: types.TextEdit = .{ .newText = edit.newText, .range = edit.replace };
 
-    const actual_insert_text = try kit.diff.applyTextEdits(allocator, text, &.{insert_text_edit}, ctx.server.offset_encoding);
+    const actual_insert_text = try stk.diff.applyTextEdits(allocator, text, &.{insert_text_edit}, ctx.server.offset_encoding);
     defer allocator.free(actual_insert_text);
 
-    const actual_replace_text = try kit.diff.applyTextEdits(allocator, text, &.{replace_text_edit}, ctx.server.offset_encoding);
+    const actual_replace_text = try stk.diff.applyTextEdits(allocator, text, &.{replace_text_edit}, ctx.server.offset_encoding);
     defer allocator.free(actual_replace_text);
 
     try std.testing.expectEqualStrings(expected_insert_text, actual_insert_text);

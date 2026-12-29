@@ -17,7 +17,7 @@ pub fn addCases(
             .root_source_file = b.path("zigscient/test/harness/build_system_support_check.zig"),
             .target = b.graph.host,
             .imports = &.{
-                .{ .name = "kit", .module = b.package.modules.get("kit").? },
+                .{ .name = "stk", .module = b.package.modules.get("stk").? },
             },
         }),
     });

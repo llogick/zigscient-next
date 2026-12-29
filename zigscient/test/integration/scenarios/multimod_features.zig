@@ -34,7 +34,7 @@
 //! `publishDiagnostics` arrival; the delta prints in ms.
 
 const std = @import("std");
-const kit = @import("kit");
+const stk = @import("stk");
 
 const inspect_mod = @import("../inspect.zig");
 const scenarios_mod = @import("../scenarios.zig");
@@ -95,16 +95,16 @@ fn run(ctx: *Context) anyerror!void {
     const geometry_src = try std.Io.Dir.readFileAlloc(ws, io, "src/geometry.zig", alloc, .unlimited);
 
     const fx = Fixture{
-        .main_uri = try kit.uri_util.fromPath(alloc, try std.fs.path.join(alloc, &.{ ctx.workspace, "src", "main.zig" })),
+        .main_uri = try stk.uri_util.fromPath(alloc, try std.fs.path.join(alloc, &.{ ctx.workspace, "src", "main.zig" })),
         .main_src = main_src,
-        .geometry_uri = try kit.uri_util.fromPath(alloc, try std.fs.path.join(alloc, &.{ ctx.workspace, "src", "geometry.zig" })),
+        .geometry_uri = try stk.uri_util.fromPath(alloc, try std.fs.path.join(alloc, &.{ ctx.workspace, "src", "geometry.zig" })),
         .geometry_src = geometry_src,
-        .build_uri = try kit.uri_util.fromPath(alloc, try std.fs.path.join(alloc, &.{ ctx.workspace, "build.zig" })),
-        .workspace_uri = try kit.uri_util.fromPath(alloc, ctx.workspace),
+        .build_uri = try stk.uri_util.fromPath(alloc, try std.fs.path.join(alloc, &.{ ctx.workspace, "build.zig" })),
+        .workspace_uri = try stk.uri_util.fromPath(alloc, ctx.workspace),
     };
 
     const manager = try scenarios_mod.createSettingsManager(ctx.rtctx, ctx.toolchain, ctx.argv0, alloc);
-    const server = try kit.Server.create(.{
+    const server = try stk.Server.create(.{
         .io = io,
         .allocator = ctx.rtctx.gpa,
         .transport = &ctx.transport.transport,
@@ -258,7 +258,7 @@ fn drive(
     // the failure was not the hook: the armed round must have pushed no
     // diagnostics. This is the wire-independent form of the no-diagnostics
     // check (the failing round emits no publish to inspect on the wire).
-    var collected: std.ArrayList(kit.lsp.types.Diagnostic) = .empty;
+    var collected: std.ArrayList(stk.lsp.types.Diagnostic) = .empty;
     try adapter.documentDiagnostics(fx.main_uri, .@"utf-8", alloc, &collected);
     if (collected.items.len != 0) {
         return fail("armed-failure round collected {d} diagnostics, expected 0", .{collected.items.len});
@@ -500,7 +500,7 @@ fn openParams(alloc: std.mem.Allocator, uri: []const u8, text: []const u8, versi
 }
 
 fn changeParams(alloc: std.mem.Allocator, uri: []const u8, text: []const u8, version: i32) ![]const u8 {
-    const Change = kit.lsp.types.TextDocument.ContentChangeEvent;
+    const Change = stk.lsp.types.TextDocument.ContentChangeEvent;
     const params = .{
         .textDocument = .{ .uri = uri, .version = version },
         .contentChanges = [_]Change{.{
@@ -598,7 +598,7 @@ fn nested(value: std.json.Value, keys: []const []const u8) ?std.json.Value {
     return cur;
 }
 
-fn runLoop(server: *kit.Server, err_out: *?anyerror) void {
+fn runLoop(server: *stk.Server, err_out: *?anyerror) void {
     server.loop() catch |err| {
         err_out.* = err;
     };

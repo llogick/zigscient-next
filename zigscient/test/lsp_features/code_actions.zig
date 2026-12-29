@@ -1,12 +1,12 @@
 const std = @import("std");
-const kit = @import("kit");
+const stk = @import("stk");
 const testing = @import("../harness/testing.zig");
 
 const Context = @import("../harness/context.zig").Context;
 const helper = @import("../harness/helper.zig");
 
-const types = kit.lsp.types;
-const offsets = kit.offsets;
+const types = stk.lsp.types;
+const offsets = stk.offsets;
 
 const allocator: std.mem.Allocator = std.testing.allocator;
 
@@ -1035,7 +1035,7 @@ fn testDiagnostic(
         try text_edits.appendSlice(allocator, changes.get(uri).?);
     }
 
-    const actual = try kit.diff.applyTextEdits(allocator, source, text_edits.items, ctx.server.offset_encoding);
+    const actual = try stk.diff.applyTextEdits(allocator, source, text_edits.items, ctx.server.offset_encoding);
     defer allocator.free(actual);
     try ctx.server.document_store.refreshLspSyncedDocument(uri, try allocator.dupeSentinel(u8, actual, 0));
 

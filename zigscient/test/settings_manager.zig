@@ -6,11 +6,11 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
-const kit = @import("kit");
+const stk = @import("stk");
 const test_options = @import("test_options");
 
-const Manager = kit.settings.Manager;
-const UnresolvedSettings = kit.settings_helpers.UnresolvedSettings;
+const Manager = stk.settings.Manager;
+const UnresolvedSettings = stk.settings_helpers.UnresolvedSettings;
 
 /// Creates `<cache_parent>/<name>` with the std module's root file, making it
 /// usable as `zig_lib_path`. Returns the directory path.

@@ -7,16 +7,16 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
-const kit = @import("kit");
+const stk = @import("stk");
 
 const context = @import("harness/context.zig");
-const Aira = kit.Aira;
+const Aira = stk.Aira;
 
 const Ast = std.zig.Ast;
 
 test "CompilationId is monotonic and never zero" {
-    const first = kit.BldDoc.CompilationId.next();
-    const second = kit.BldDoc.CompilationId.next();
+    const first = stk.BldDoc.CompilationId.next();
+    const second = stk.BldDoc.CompilationId.next();
 
     try std.testing.expect(!first.eql(.zero));
     try std.testing.expect(!first.eql(second));
@@ -26,17 +26,17 @@ test "CompilationId is monotonic and never zero" {
 test "computed data rejects entries from a replaced compilation" {
     const allocator = std.testing.allocator;
 
-    var computed: kit.ZigDoc.ComputedData = .{};
+    var computed: stk.ZigDoc.ComputedData = .{};
     defer computed.type_decls.deinit(allocator);
 
-    var build: kit.BldDoc.Build = .{};
-    var dummy: kit.ZigDoc.Compilation = undefined;
+    var build: stk.BldDoc.Build = .{};
+    var dummy: stk.ZigDoc.Compilation = undefined;
     build.compilation = &dummy;
 
     const node: Ast.Node.Index = @fromBackingInt(@intCast(1));
-    const old_id = kit.BldDoc.CompilationId.next();
+    const old_id = stk.BldDoc.CompilationId.next();
     build.compilation_id = old_id;
-    dummy.kit_compilation_id = old_id;
+    dummy.stk_compilation_id = old_id;
 
     try computed.type_decls.put(allocator, node, .{
         .ty = undefined,
@@ -49,17 +49,17 @@ test "computed data rejects entries from a replaced compilation" {
 
     // A redo advances the slot's generation before attaching the new
     // compilation. The old compilation is still attached but no longer current.
-    build.compilation_id = kit.BldDoc.CompilationId.next();
+    build.compilation_id = stk.BldDoc.CompilationId.next();
     try std.testing.expect(computed.typeDeclForBuild(&build, node) == null);
 
     // Once the new compilation attaches, the old entry is still stale.
     const new_id = build.compilation_id;
-    dummy.kit_compilation_id = new_id;
+    dummy.stk_compilation_id = new_id;
     try std.testing.expect(computed.typeDeclForBuild(&build, node) == null);
 
     // An attached compilation from another incarnation is not current, even if
     // a cache entry happens to match the slot's generation.
-    dummy.kit_compilation_id = old_id;
+    dummy.stk_compilation_id = old_id;
     try std.testing.expect(build.currentCompilation() == null);
     try std.testing.expect(computed.typeDeclForBuild(&build, node) == null);
 
@@ -73,7 +73,7 @@ test "computed data rejects entries from a replaced compilation" {
     try std.testing.expect(computed.typeDeclForBuild(&build, node) == null);
 
     // A missing compilation is a cache miss even when the IDs match.
-    dummy.kit_compilation_id = new_id;
+    dummy.stk_compilation_id = new_id;
     try computed.type_decls.put(allocator, node, .{
         .ty = undefined,
         .tid = .main,
@@ -86,17 +86,17 @@ test "computed data rejects entries from a replaced compilation" {
 test "computed air rejects entries from a replaced compilation" {
     const allocator = std.testing.allocator;
 
-    var computed: kit.ZigDoc.ComputedData = .{};
+    var computed: stk.ZigDoc.ComputedData = .{};
     defer computed.air.deinit(allocator);
 
-    var build: kit.BldDoc.Build = .{};
-    var dummy: kit.ZigDoc.Compilation = undefined;
+    var build: stk.BldDoc.Build = .{};
+    var dummy: stk.ZigDoc.Compilation = undefined;
     build.compilation = &dummy;
 
     const node: Ast.Node.Index = @fromBackingInt(@intCast(2));
-    const old_id = kit.BldDoc.CompilationId.next();
+    const old_id = stk.BldDoc.CompilationId.next();
     build.compilation_id = old_id;
-    dummy.kit_compilation_id = old_id;
+    dummy.stk_compilation_id = old_id;
 
     try computed.air.put(allocator, node, .{
         .air = .{ .instructions = .empty, .extra = .empty },
@@ -106,7 +106,7 @@ test "computed air rejects entries from a replaced compilation" {
 
     try std.testing.expect(computed.airForBuild(&build, node) != null);
 
-    build.compilation_id = kit.BldDoc.CompilationId.next();
+    build.compilation_id = stk.BldDoc.CompilationId.next();
     try std.testing.expect(computed.airForBuild(&build, node) == null);
 
     build.compilation_id = old_id;
@@ -129,7 +129,7 @@ test "Aira - a missing compilation is a cache miss" {
     // Assert the lookup path reaches the function scope, so a failure to find
     // the build below cannot be masked by `Aira.init` bailing out earlier.
     const doc_scope = try handle.getDocumentScope();
-    const fn_scope = kit.DocumentScope.innermostScopeAtIndexWithTag(
+    const fn_scope = stk.DocumentScope.innermostScopeAtIndexWithTag(
         doc_scope,
         handle.tree.tokens.items(.start)[handle.tree.firstToken(fn_decl)],
         .initOne(.function),
@@ -139,9 +139,9 @@ test "Aira - a missing compilation is a cache miss" {
     var buf: [1]Ast.Node.Index = undefined;
     const fn_proto = handle.tree.fullFnProto(&buf, fn_decl).?.ast.proto_node;
 
-    var build: kit.BldDoc.Build = .{
+    var build: stk.BldDoc.Build = .{
         .has_completed_once = true,
-        .compilation_id = kit.BldDoc.CompilationId.next(),
+        .compilation_id = stk.BldDoc.CompilationId.next(),
     };
     defer handle.computed_data.build = null;
 
@@ -171,13 +171,13 @@ test "CompilationState io aliases the state-owned io impl" {
     // the state-owned impl. Wiring it from a receiver that dies with the
     // wiring call (a stack local) leaves every `io` user holding a dangling
     // pointer into reused memory once that frame is gone.
-    kit.compiler.globals.root_gpa = std.testing.allocator;
-    kit.compiler.globals.init = .{
+    stk.compiler.globals.root_gpa = std.testing.allocator;
+    stk.compiler.globals.init = .{
         .environ = .empty,
         .args = .{ .vector = &.{} },
     };
 
-    var state: kit.compiler.CompilationState = .{};
+    var state: stk.compiler.CompilationState = .{};
     // `CompilationState.deinit` also closes the `dirs` handles, which only
     // the full compilation-init path initializes; this test wires only io,
     // so it tears down only the io impl.

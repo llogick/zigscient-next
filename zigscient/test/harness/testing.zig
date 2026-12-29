@@ -3,8 +3,8 @@
 const std = @import("std");
 const assert = std.safety.assert;
 const builtin = @import("builtin");
-const kit = @import("kit");
-const DocumentScope = kit.DocumentScope;
+const stk = @import("stk");
+const DocumentScope = stk.DocumentScope;
 
 pub const print_ast = @import("print_ast.zig");
 

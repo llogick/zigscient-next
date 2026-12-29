@@ -1,5 +1,5 @@
 const builtin = @import("builtin");
-const kit = @import("kit");
+const stk = @import("stk");
 const known_folders = @import("known-folders");
 
 const std = @import("std");
@@ -69,7 +69,7 @@ pub const Options = struct {
                     try std.Io.File.stderr().writeStreamingAll(io, usage);
                     std.process.exit(0);
                 } else if ((std.mem.eql(u8, arg, "version")) or std.mem.eql(u8, arg, "--version")) {
-                    try std.Io.File.stdout().writeStreamingAll(io, kit.build_options.version_string ++ "\n");
+                    try std.Io.File.stdout().writeStreamingAll(io, stk.build_options.version_string ++ "\n");
                     std.process.exit(0);
                 } else if (std.mem.eql(u8, arg, "env")) {
                     try cmdEnv(io, allocator, environ_map, argv0);
@@ -163,7 +163,7 @@ fn cmdEnv(
     };
     defer if (local_config_dir) |path| allocator.free(path);
 
-    var settings_result = try kit.settings_helpers.loadFromSystem(io, allocator, environ_map);
+    var settings_result = try stk.settings_helpers.loadFromSystem(io, allocator, environ_map);
     defer settings_result.deinit(allocator);
 
     const settings_file_path: ?[]const u8 = switch (settings_result) {
@@ -184,8 +184,8 @@ fn cmdEnv(
 
     const env: Env = .{
         .argv0 = argv0,
-        .version = kit.build_options.version_string,
-        .minimum_runtime_zig_version = kit.build_options.minimum_runtime_zig_version_string,
+        .version = stk.build_options.version_string,
+        .minimum_runtime_zig_version = stk.build_options.minimum_runtime_zig_version_string,
         .settings_file_path = settings_file_path,
         .global_config_dir = global_config_dir,
         .local_config_dir = local_config_dir,

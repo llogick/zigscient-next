@@ -7,8 +7,8 @@ const Type = Compilation.Type;
 const Zcu = Compilation.Zcu;
 const Air = Compilation.Air;
 
-const kit = @import("kit");
-const lsp = kit.lsp;
+const stk = @import("stk");
+const lsp = stk.lsp;
 
 const std = @import("std");
 const Ast = std.zig.Ast;
@@ -442,7 +442,7 @@ pub fn dumpFields(
                 const file_uri = file.uri_slice orelse continue;
                 const decl = std.zig.Zir.getDeclaration(file.zir.?, rez.inst);
                 const src_node = decl.src_node;
-                const zdoc = (pt.zcu.kit_document_store.?.getOrLoadHandle(file_uri) catch continue) orelse continue;
+                const zdoc = (pt.zcu.stk_document_store.?.getOrLoadHandle(file_uri) catch continue) orelse continue;
                 if (@backingInt(src_node) < zdoc.tree.nodes.len) {
                     switch (zdoc.tree.nodeTag(src_node)) {
                         .fn_proto_simple,
@@ -481,7 +481,7 @@ pub fn dumpFields(
                 const file_uri = file.uri_slice orelse continue;
                 const decl = std.zig.Zir.getDeclaration(file.zir.?, rez.inst);
                 const src_node = decl.src_node;
-                const zdoc = (pt.zcu.kit_document_store.?.getOrLoadHandle(file_uri) catch continue) orelse continue;
+                const zdoc = (pt.zcu.stk_document_store.?.getOrLoadHandle(file_uri) catch continue) orelse continue;
                 if (@backingInt(src_node) < zdoc.tree.nodes.len) {
                     switch (zdoc.tree.nodeTag(src_node)) {
                         .fn_proto_simple,

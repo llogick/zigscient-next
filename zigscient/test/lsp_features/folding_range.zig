@@ -1,10 +1,10 @@
 const std = @import("std");
-const kit = @import("kit");
+const stk = @import("stk");
 const testing = @import("../harness/testing.zig");
 
 const Context = @import("../harness/context.zig").Context;
 
-const types = kit.lsp.types;
+const types = stk.lsp.types;
 
 test "empty" {
     try testFoldingRange("", &.{});

@@ -1,10 +1,10 @@
 const std = @import("std");
-const kit = @import("kit");
+const stk = @import("stk");
 
 const LoopHarness = @import("harness/loop.zig").LoopHarness;
 
-const Workspace = kit.Server.Workspace;
-const WorkspaceStore = kit.WorkspaceStore;
+const Workspace = stk.Server.Workspace;
+const WorkspaceStore = stk.WorkspaceStore;
 const WorkspaceId = WorkspaceStore.WorkspaceId;
 
 /// A temp directory plus its absolute path, for tests that activate real
@@ -32,7 +32,7 @@ const TempDir = struct {
     fn uriFor(self: *TempDir, allocator: std.mem.Allocator, name: []const u8) ![]u8 {
         const path = try std.fs.path.join(allocator, &.{ self.abs_path, name });
         defer allocator.free(path);
-        return try kit.uri_util.fromPath(allocator, path);
+        return try stk.uri_util.fromPath(allocator, path);
     }
 
     fn writeFile(self: *TempDir, name: []const u8, data: []const u8) !void {
@@ -300,7 +300,7 @@ test "workspace_store - initialize registers folders without I/O, build loads, o
     const arena = harness.arena.allocator();
 
     const init_params = try std.json.parseFromSliceLeaky(
-        kit.lsp.types.InitializeParams,
+        stk.lsp.types.InitializeParams,
         arena,
         \\{"capabilities":{},"workspaceFolders":[{"uri":"file:///nonexistent-workspace","name":"nonexistent-workspace"}]}
     ,
@@ -312,14 +312,14 @@ test "workspace_store - initialize registers folders without I/O, build loads, o
     // build document or source handle was created, and no walk started.
     const workspace = server.workspaces.find("file:///nonexistent-workspace").?;
     try std.testing.expect(workspace.buildFileUri() == null);
-    try std.testing.expectEqual(kit.Server.Status.initializing, server.status);
+    try std.testing.expectEqual(stk.Server.Status.initializing, server.status);
     try std.testing.expectEqual(@as(usize, 0), server.document_store.build_files.count());
     try std.testing.expectEqual(@as(usize, 0), server.document_store.handles.count());
     try std.testing.expectEqual(@as(usize, 0), server.preopen.test_hooks.walk_starts.load(.acquire));
 }
 
 test "workspace_store - activation creates the build document and enqueues one walk" {
-    if (!kit.DocumentStore.supports_build_system) return error.SkipZigTest;
+    if (!stk.DocumentStore.supports_build_system) return error.SkipZigTest;
 
     const harness = try LoopHarness.init();
     defer harness.deinit();
@@ -331,7 +331,7 @@ test "workspace_store - activation creates the build document and enqueues one w
     defer dir.deinit(allocator);
     try dir.writeFile("build.zig", "pub fn build(b: *std.Build) void {}\n");
 
-    const ws_uri = try kit.uri_util.fromPath(allocator, dir.abs_path);
+    const ws_uri = try stk.uri_util.fromPath(allocator, dir.abs_path);
     defer allocator.free(ws_uri);
     const build_uri = try dir.uriFor(allocator, "build.zig");
     defer allocator.free(build_uri);
@@ -350,7 +350,7 @@ test "workspace_store - activation creates the build document and enqueues one w
     );
     defer allocator.free(init_params_json);
     const init_params = try std.json.parseFromSliceLeaky(
-        kit.lsp.types.InitializeParams,
+        stk.lsp.types.InitializeParams,
         arena,
         init_params_json,
         .{ .ignore_unknown_fields = true },
@@ -365,11 +365,11 @@ test "workspace_store - activation creates the build document and enqueues one w
     try std.testing.expectEqualStrings(build_uri, workspace.buildFileUri().?);
     try std.testing.expect(server.document_store.getBuildFile(build_uri) != null);
     try std.testing.expectEqual(@as(usize, 1), server.preopen.test_hooks.walk_starts.load(.acquire));
-    try std.testing.expectEqual(kit.Server.Status.initialized, server.status);
+    try std.testing.expectEqual(stk.Server.Status.initialized, server.status);
 }
 
 test "workspace_store - a repeated initialized does not re-activate a record" {
-    if (!kit.DocumentStore.supports_build_system) return error.SkipZigTest;
+    if (!stk.DocumentStore.supports_build_system) return error.SkipZigTest;
 
     const harness = try LoopHarness.init();
     defer harness.deinit();
@@ -381,7 +381,7 @@ test "workspace_store - a repeated initialized does not re-activate a record" {
     defer dir.deinit(allocator);
     try dir.writeFile("build.zig", "pub fn build(b: *std.Build) void {}\n");
 
-    const ws_uri = try kit.uri_util.fromPath(allocator, dir.abs_path);
+    const ws_uri = try stk.uri_util.fromPath(allocator, dir.abs_path);
     defer allocator.free(ws_uri);
     const build_uri = try dir.uriFor(allocator, "build.zig");
     defer allocator.free(build_uri);
@@ -402,7 +402,7 @@ test "workspace_store - a repeated initialized does not re-activate a record" {
     );
     defer allocator.free(init_params_json);
     const init_params = try std.json.parseFromSliceLeaky(
-        kit.lsp.types.InitializeParams,
+        stk.lsp.types.InitializeParams,
         arena,
         init_params_json,
         .{ .ignore_unknown_fields = true },
@@ -434,7 +434,7 @@ test "workspace_store - one workspace failing activation does not block the next
     const arena = harness.arena.allocator();
 
     const init_params = try std.json.parseFromSliceLeaky(
-        kit.lsp.types.InitializeParams,
+        stk.lsp.types.InitializeParams,
         arena,
         \\{"capabilities":{},"workspaceFolders":[{"uri":"file:///ws-first","name":"first"},{"uri":"file:///ws-second","name":"second"}]}
     ,
@@ -466,7 +466,7 @@ test "workspace_store - one workspace failing activation does not block the next
     try std.testing.expect(first.buildFileUri() == null);
     try std.testing.expectEqual(@as(usize, 2), server.workspaces.len());
     try std.testing.expectEqual(@as(usize, 1), server.preopen.test_hooks.walk_starts.load(.acquire));
-    try std.testing.expectEqual(kit.Server.Status.initialized, server.status);
+    try std.testing.expectEqual(stk.Server.Status.initialized, server.status);
 }
 
 test "workspace_store - a failed folder addition keeps its record and removals still run" {
@@ -476,7 +476,7 @@ test "workspace_store - a failed folder addition keeps its record and removals s
     const arena = harness.arena.allocator();
 
     const init_params = try std.json.parseFromSliceLeaky(
-        kit.lsp.types.InitializeParams,
+        stk.lsp.types.InitializeParams,
         arena,
         \\{"capabilities":{},"workspaceFolders":[{"uri":"file:///ws-remove","name":"remove"}]}
     ,
@@ -495,7 +495,7 @@ test "workspace_store - a failed folder addition keeps its record and removals s
     const saved_allocator = server.allocator;
     server.allocator = failer.allocator();
     const did_change = try std.json.parseFromSliceLeaky(
-        kit.lsp.types.workspace.folders.DidChangeParams,
+        stk.lsp.types.workspace.folders.DidChangeParams,
         arena,
         \\{"event":{"added":[{"uri":"file:///ws-add","name":"add"}],"removed":[{"uri":"file:///ws-remove","name":"remove"}]}}
     ,
@@ -519,7 +519,7 @@ test "workspace_store - a failed folder addition keeps its record and removals s
 }
 
 test "workspace_store - a failed activation leaves no partial build file link" {
-    if (!kit.DocumentStore.supports_build_system) return error.SkipZigTest;
+    if (!stk.DocumentStore.supports_build_system) return error.SkipZigTest;
 
     const harness = try LoopHarness.init();
     defer harness.deinit();
@@ -530,7 +530,7 @@ test "workspace_store - a failed activation leaves no partial build file link" {
     var dir: TempDir = try .init(allocator);
     defer dir.deinit(allocator);
     try dir.writeFile("build.zig", "pub fn build(b: *std.Build) void {}\n");
-    const ws_uri = try kit.uri_util.fromPath(allocator, dir.abs_path);
+    const ws_uri = try stk.uri_util.fromPath(allocator, dir.abs_path);
     defer allocator.free(ws_uri);
     const build_uri = try dir.uriFor(allocator, "build.zig");
     defer allocator.free(build_uri);
@@ -544,7 +544,7 @@ test "workspace_store - a failed activation leaves no partial build file link" {
     );
     defer allocator.free(init_params_json);
     const init_params = try std.json.parseFromSliceLeaky(
-        kit.lsp.types.InitializeParams,
+        stk.lsp.types.InitializeParams,
         arena,
         init_params_json,
         .{ .ignore_unknown_fields = true },
@@ -564,11 +564,11 @@ test "workspace_store - a failed activation leaves no partial build file link" {
     try std.testing.expect(workspace.buildFileUri() == null);
     try std.testing.expect(server.document_store.getBuildFile(build_uri) != null);
     try std.testing.expectEqual(@as(usize, 0), server.preopen.test_hooks.walk_starts.load(.acquire));
-    try std.testing.expectEqual(kit.Server.Status.initialized, server.status);
+    try std.testing.expectEqual(stk.Server.Status.initialized, server.status);
 }
 
 test "workspace_store - removal cancels the workspace's walk and leaves the other valid" {
-    if (!kit.DocumentStore.supports_build_system) return error.SkipZigTest;
+    if (!stk.DocumentStore.supports_build_system) return error.SkipZigTest;
 
     const harness = try LoopHarness.init();
     defer harness.deinit();
@@ -580,7 +580,7 @@ test "workspace_store - removal cancels the workspace's walk and leaves the othe
     var dir: TempDir = try .init(allocator);
     defer dir.deinit(allocator);
     try dir.writeFile("build.zig", "pub fn build(b: *std.Build) void {}\n");
-    const keep_uri = try kit.uri_util.fromPath(allocator, dir.abs_path);
+    const keep_uri = try stk.uri_util.fromPath(allocator, dir.abs_path);
     defer allocator.free(keep_uri);
     const build_uri = try dir.uriFor(allocator, "build.zig");
     defer allocator.free(build_uri);
@@ -604,7 +604,7 @@ test "workspace_store - removal cancels the workspace's walk and leaves the othe
     );
     defer allocator.free(init_params_json);
     const init_params = try std.json.parseFromSliceLeaky(
-        kit.lsp.types.InitializeParams,
+        stk.lsp.types.InitializeParams,
         arena,
         init_params_json,
         .{ .ignore_unknown_fields = true },
@@ -619,7 +619,7 @@ test "workspace_store - removal cancels the workspace's walk and leaves the othe
     // cancellation token is set before the record leaves the store.
     const keep_before = server.workspaces.find(keep_uri).?;
     const did_change = try std.json.parseFromSliceLeaky(
-        kit.lsp.types.workspace.folders.DidChangeParams,
+        stk.lsp.types.workspace.folders.DidChangeParams,
         arena,
         \\{"event":{"added":[],"removed":[{"uri":"file:///ws-drop","name":"drop"}]}}
     ,
@@ -651,7 +651,7 @@ test "workspace_store - removal cancels the workspace's walk and leaves the othe
 }
 
 test "workspace_store - handles and build docs survive removal" {
-    if (!kit.DocumentStore.supports_build_system) return error.SkipZigTest;
+    if (!stk.DocumentStore.supports_build_system) return error.SkipZigTest;
 
     const harness = try LoopHarness.init();
     defer harness.deinit();
@@ -662,13 +662,13 @@ test "workspace_store - handles and build docs survive removal" {
     var dir: TempDir = try .init(allocator);
     defer dir.deinit(allocator);
     try dir.writeFile("build.zig", "pub fn build(b: *std.Build) void {}\n");
-    const ws_uri = try kit.uri_util.fromPath(allocator, dir.abs_path);
+    const ws_uri = try stk.uri_util.fromPath(allocator, dir.abs_path);
     defer allocator.free(ws_uri);
     const build_uri = try dir.uriFor(allocator, "build.zig");
     defer allocator.free(build_uri);
     const doc_path = try std.fs.path.join(allocator, &.{ dir.abs_path, "foo.zig" });
     defer allocator.free(doc_path);
-    const doc_uri = try kit.uri_util.fromPath(allocator, doc_path);
+    const doc_uri = try stk.uri_util.fromPath(allocator, doc_path);
     defer allocator.free(doc_uri);
 
     server.document_store.test_hooks.config_worker_stop = true;
@@ -680,7 +680,7 @@ test "workspace_store - handles and build docs survive removal" {
     );
     defer allocator.free(init_params_json);
     const init_params = try std.json.parseFromSliceLeaky(
-        kit.lsp.types.InitializeParams,
+        stk.lsp.types.InitializeParams,
         arena,
         init_params_json,
         .{ .ignore_unknown_fields = true },
@@ -710,7 +710,7 @@ test "workspace_store - re-adding a removed URI gets a new workspace id" {
     const arena = harness.arena.allocator();
 
     const init_params = try std.json.parseFromSliceLeaky(
-        kit.lsp.types.InitializeParams,
+        stk.lsp.types.InitializeParams,
         arena,
         \\{"capabilities":{},"workspaceFolders":[{"uri":"file:///ws-readd","name":"readd"}]}
     ,
@@ -722,7 +722,7 @@ test "workspace_store - re-adding a removed URI gets a new workspace id" {
     const old_id = server.workspaces.find("file:///ws-readd").?.id;
 
     const remove_params = try std.json.parseFromSliceLeaky(
-        kit.lsp.types.workspace.folders.DidChangeParams,
+        stk.lsp.types.workspace.folders.DidChangeParams,
         arena,
         \\{"event":{"added":[],"removed":[{"uri":"file:///ws-readd","name":"readd"}]}}
     ,
@@ -732,7 +732,7 @@ test "workspace_store - re-adding a removed URI gets a new workspace id" {
     try std.testing.expect(server.workspaces.find("file:///ws-readd") == null);
 
     const add_params = try std.json.parseFromSliceLeaky(
-        kit.lsp.types.workspace.folders.DidChangeParams,
+        stk.lsp.types.workspace.folders.DidChangeParams,
         arena,
         \\{"event":{"added":[{"uri":"file:///ws-readd","name":"readd"}],"removed":[]}}
     ,
