@@ -557,7 +557,7 @@ pub const DataInCode = struct {
                         .length = d.length,
                         .kind = d.kind,
                     });
-                };
+                }
             }
         }
 

@@ -1115,19 +1115,19 @@ fn addStaticLlvmOptionsToModule(mod: *std.Build.Module, options: struct {
 
     if (options.llvm_has_m68k) for (llvm_libs_m68k) |lib_name| {
         mod.linkSystemLibrary(lib_name, lsl_options);
-    };
+    }
 
     if (options.llvm_has_csky) for (llvm_libs_csky) |lib_name| {
         mod.linkSystemLibrary(lib_name, lsl_options);
-    };
+    }
 
     if (options.llvm_has_arc) for (llvm_libs_arc) |lib_name| {
         mod.linkSystemLibrary(lib_name, lsl_options);
-    };
+    }
 
     if (options.llvm_has_xtensa) for (llvm_libs_xtensa) |lib_name| {
         mod.linkSystemLibrary(lib_name, lsl_options);
-    };
+    }
 
     mod.linkSystemLibrary("z", lsl_options);
     mod.linkSystemLibrary("zstd", lsl_options);

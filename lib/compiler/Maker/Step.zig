@@ -645,7 +645,7 @@ fn zigProcessUpdate(step_index: Configuration.Step.Index, maker: *Maker, zp: *Zi
                         "zig version mismatch build runner vs compiler: {q} vs {q}",
                         .{ builtin.zig_version_string, body },
                     );
-                };
+                }
             },
             .config => switch (s.extended) {
                 else => unreachable,

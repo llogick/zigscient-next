@@ -1849,7 +1849,7 @@ fn airMod(self: *Self, inst: Air.Inst.Index) !void {
     const regs_locks = self.register_manager.lockRegsAssumeUnused(2, regs);
     defer for (regs_locks) |reg| {
         self.register_manager.unlockReg(reg);
-    };
+    }
 
     const add_reg = regs[0];
     const mod_reg = regs[1];
@@ -3958,7 +3958,7 @@ fn genSetStack(self: *Self, ty: Type, stack_offset: u32, mcv: MCValue) InnerErro
                 const regs_locks = self.register_manager.lockRegsAssumeUnused(4, regs);
                 defer for (regs_locks) |reg| {
                     self.register_manager.unlockReg(reg);
-                };
+                }
 
                 const src_reg = regs[0];
                 const dst_reg = regs[1];
@@ -4209,7 +4209,7 @@ fn load(self: *Self, dst_mcv: MCValue, ptr: MCValue, ptr_ty: Type) InnerError!vo
                         const regs_locks = self.register_manager.lockRegsAssumeUnused(3, regs);
                         defer for (regs_locks) |reg| {
                             self.register_manager.unlockReg(reg);
-                        };
+                        }
 
                         const src_reg = addr_reg;
                         const dst_reg = regs[0];

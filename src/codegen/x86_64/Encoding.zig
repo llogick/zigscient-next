@@ -135,7 +135,7 @@ pub fn findByOpcode(opc: []const u8, prefixes: struct {
             if (data.mode.isShort()) continue;
         }
         return enc;
-    };
+    }
     return null;
 }
 

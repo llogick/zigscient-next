@@ -595,7 +595,7 @@ fn printOutput(
             }
             if (!code.just_check_syntax) if (opt_zig_lib_dir) |zig_lib_dir| {
                 try build_args.appendSlice(arena, &.{ "--zig-lib-dir", zig_lib_dir });
-            };
+            }
 
             try shell_out.print("$ zig build-obj {s}.zig ", .{code_name});
 

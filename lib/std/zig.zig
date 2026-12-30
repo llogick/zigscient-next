@@ -1972,7 +1972,7 @@ pub fn buildExeSubprocess(
                 if (!options.skip_zig_protocol_version_check) if (!mem.eql(u8, builtin.zig_version_string, body)) {
                     log.err("zig protocol version mismatch from command: {f}", .{cmd});
                     return error.AlreadyReported;
-                };
+                }
             },
             .error_bundle => {
                 error_bundle.deinit(gpa);

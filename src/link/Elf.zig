@@ -2747,7 +2747,7 @@ pub fn allocateAllocSections(self: *Elf) !void {
     }
     defer for (&covers) |*cover| {
         cover.deinit(gpa);
-    };
+    }
 
     for (slice.items(.shdr), 0..) |shdr, shndx| {
         if (shdr.type == .NULL) continue;
@@ -3021,7 +3021,7 @@ pub fn updateSymtabSize(self: *Elf) !void {
         th.calcSymtabSize(self);
         nlocals += th.output_symtab_ctx.nlocals;
         strsize += th.output_symtab_ctx.strsize;
-    };
+    }
 
     for (files.items) |index| {
         const file_ptr = self.file(index).?;
@@ -3274,7 +3274,7 @@ pub fn writeSymtab(self: *Elf) !void {
 
     if (self.requiresThunks()) for (self.thunks.items) |th| {
         th.writeSymtab(self);
-    };
+    }
 
     if (self.zigObjectPtr()) |zig_object| {
         zig_object.asFile().writeSymtab(self);

@@ -554,7 +554,7 @@ const InstTracking = struct {
             } else {
                 assert(remaining_reg == .zero);
                 remaining_reg = tracked_reg;
-            };
+            }
             assert(found_reg);
             tracking.short = switch (remaining_reg) {
                 .zero => .{ .dead = function.scope_generation },
@@ -684,7 +684,7 @@ fn restoreState(func: *Func, state: State, deaths: []const Air.Inst.Index, compt
     defer if (!opts.update_tracking) {
         for (reg_locks.items) |lock| func.register_manager.unlockReg(lock);
         reg_locks.deinit(bfa.allocator());
-    };
+    }
 
     for (0..state.registers.len) |index| {
         const current_maybe_inst = if (func.register_manager.free_registers.isSet(index))
@@ -1052,7 +1052,7 @@ fn setVl(func: *Func, dst_reg: Register, avl: u64, options: bits.VType) !void {
     if (func.avl == avl) if (func.vtype) |vtype| {
         // it's already set, we don't need to do anything
         if (@as(u8, @bitCast(vtype)) == @as(u8, @bitCast(options))) return;
-    };
+    }
 
     func.avl = avl;
     func.vtype = options;
@@ -1715,7 +1715,7 @@ fn feed(func: *Func, bt: *Air.Liveness.BigTomb, operand: Air.Inst.Ref) !void {
     if (bt.feed()) if (operand.toIndex()) |inst| {
         log.debug("feed inst: %{f}", .{inst});
         try func.processDeath(inst);
-    };
+    }
 }
 
 /// Asserts there is already capacity to insert into top branch inst_table.
@@ -6102,7 +6102,7 @@ fn airAsm(func: *Func, inst: Air.Inst.Index) !void {
         };
         if (arg_mcv.getReg()) |reg| if (RegisterManager.indexOfRegIntoTracked(reg)) |_| {
             _ = func.register_manager.lockReg(reg);
-        };
+        }
         if (!mem.eql(u8, name, "_"))
             arg_map.putAssumeCapacityNoClobber(name, @intCast(args.items.len));
         args.appendAssumeCapacity(arg_mcv);
@@ -6135,7 +6135,7 @@ fn airAsm(func: *Func, inst: Air.Inst.Index) !void {
         } else return func.fail("invalid input constraint: '{s}'", .{constraint});
         if (arg_mcv.getReg()) |reg| if (RegisterManager.indexOfRegIntoTracked(reg)) |_| {
             _ = func.register_manager.lockReg(reg);
-        };
+        }
         if (!mem.eql(u8, name, "_"))
             arg_map.putAssumeCapacityNoClobber(name, @intCast(args.items.len));
         args.appendAssumeCapacity(arg_mcv);
@@ -6566,7 +6566,7 @@ fn genCopy(func: *Func, ty: Type, dst_mcv: MCValue, src_mcv: MCValue) !void {
                 if (info.addr_lock) |lock| {
                     func.register_manager.unlockReg(lock);
                 }
-            };
+            }
 
             var part_disp: i32 = 0;
             for (dst_regs, try func.splitType(ty), 0..) |dst_reg, dst_ty, part_i| {
