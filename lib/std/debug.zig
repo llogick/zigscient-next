@@ -1494,7 +1494,7 @@ test printLineFromFile {
     defer aw.deinit();
     const output_stream = &aw.writer;
 
-    const join = std.fs.path.join;
+    const join = Io.Dir.path.join;
     const expectError = testing.expectError;
     const expectEqualStrings = testing.expectEqualStrings;
 
@@ -1517,7 +1517,7 @@ test printLineFromFile {
         aw.clearRetainingCapacity();
     }
     {
-        const path = try fs.path.join(gpa, &.{ test_dir_path, "three_lines.zig" });
+        const path = try Io.Dir.path.join(gpa, &.{ test_dir_path, "three_lines.zig" });
         defer gpa.free(path);
         try test_dir.dir.writeFile(io, .{
             .sub_path = "three_lines.zig",
@@ -1539,7 +1539,7 @@ test printLineFromFile {
     {
         const file = try test_dir.dir.createFile(io, "line_overlaps_page_boundary.zig", .{});
         defer file.close(io);
-        const path = try fs.path.join(gpa, &.{ test_dir_path, "line_overlaps_page_boundary.zig" });
+        const path = try Io.Dir.path.join(gpa, &.{ test_dir_path, "line_overlaps_page_boundary.zig" });
         defer gpa.free(path);
 
         const overlap = 10;
@@ -1558,7 +1558,7 @@ test printLineFromFile {
     {
         const file = try test_dir.dir.createFile(io, "file_ends_on_page_boundary.zig", .{});
         defer file.close(io);
-        const path = try fs.path.join(gpa, &.{ test_dir_path, "file_ends_on_page_boundary.zig" });
+        const path = try Io.Dir.path.join(gpa, &.{ test_dir_path, "file_ends_on_page_boundary.zig" });
         defer gpa.free(path);
 
         var file_writer = file.writer(io, &.{});
@@ -1572,7 +1572,7 @@ test printLineFromFile {
     {
         const file = try test_dir.dir.createFile(io, "very_long_first_line_spanning_multiple_pages.zig", .{});
         defer file.close(io);
-        const path = try fs.path.join(gpa, &.{ test_dir_path, "very_long_first_line_spanning_multiple_pages.zig" });
+        const path = try Io.Dir.path.join(gpa, &.{ test_dir_path, "very_long_first_line_spanning_multiple_pages.zig" });
         defer gpa.free(path);
 
         var file_writer = file.writer(io, &.{});
@@ -1600,7 +1600,7 @@ test printLineFromFile {
     {
         const file = try test_dir.dir.createFile(io, "file_of_newlines.zig", .{});
         defer file.close(io);
-        const path = try fs.path.join(gpa, &.{ test_dir_path, "file_of_newlines.zig" });
+        const path = try Io.Dir.path.join(gpa, &.{ test_dir_path, "file_of_newlines.zig" });
         defer gpa.free(path);
 
         var file_writer = file.writer(io, &.{});

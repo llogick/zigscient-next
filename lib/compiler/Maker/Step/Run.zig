@@ -2387,8 +2387,8 @@ fn runCommand(
                     .bad_os_or_cpu => {
                         if (allow_skip) return error.MakeSkipped;
 
-                        const host_name = try host.zigTriple(arena);
-                        const foreign_name = try root_target.zigTriple(arena);
+                        const host_name = try arena.print("{f}", .{std.fmt.alt(&host, .printZigTriple)});
+                        const foreign_name = try arena.print("{f}", .{std.fmt.alt(&root_target, .printZigTriple)});
 
                         return step.fail(maker, "the host system ({s}) is unable to execute binaries from the target ({s})", .{
                             host_name, foreign_name,
@@ -2949,8 +2949,8 @@ fn failForeign(
         .check, .zig_test => {
             if (conf_run.flags.skip_foreign_checks) return error.MakeSkipped;
 
-            const host_name = try host_target.zigTriple(arena);
-            const foreign_name = try artifact_target.zigTriple(arena);
+            const host_name = try arena.print("{f}", .{std.fmt.alt(host_target, .printZigTriple)});
+            const foreign_name = try arena.print("{f}", .{std.fmt.alt(artifact_target, .printZigTriple)});
 
             return step.fail(maker,
                 \\unable to spawn foreign binary '{s}' ({s}) on host system ({s})
